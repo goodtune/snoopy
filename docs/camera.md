@@ -17,7 +17,8 @@ Protect, which accepts third-party cameras only over ONVIF.
 The [recorder](../README.md) (`snoopy.service`) runs in each user's desktop
 session and is the only part that can see the screen. `snoopy-camera` is a
 system service that runs from boot. While it is running, the recorder sends
-it one picture a second over a local socket.
+it one picture a second over a local socket. On a still screen the picture can
+be about half a minute behind, because GNOME writes the recording in batches.
 
 The camera asks the kernel which user is sending and systemd-logind whose
 session is on the screen, and shows only that user's pictures. Otherwise the
@@ -27,7 +28,7 @@ picture says why there is nothing to see:
 | --- | --- |
 | *Nobody is logged in* | The login screen, or a text console |
 | *Locked* | The session on the screen is locked |
-| *Snoopy isn't recording* | Someone is using the computer but no picture has arrived for a minute (`SNOOPY_CAMERA_STALE_AFTER`) |
+| *Snoopy isn't recording* | Someone is using the computer but their recorder is not running, or has sent no picture for three minutes (`SNOOPY_CAMERA_STALE_AFTER`) |
 | *Can't tell who is logged in* | systemd-logind did not answer |
 
 The name and the time are printed on every picture, so a frozen one is easy
@@ -100,7 +101,7 @@ Flag, then environment, then default. systemd reads the environment from
 | `-fps` | `SNOOPY_CAMERA_FPS` | `5` | Frames per second (the screen itself is updated once a second) |
 | `-motion-percent` | `SNOOPY_CAMERA_MOTION_PERCENT` | `0.1` | Share of the screen that has to change to count as motion |
 | `-motion-hold` | `SNOOPY_CAMERA_MOTION_HOLD` | `30s` | How long motion lasts after the last change |
-| `-stale-after` | `SNOOPY_CAMERA_STALE_AFTER` | `1m` | When to say that Snoopy isn't recording |
+| `-stale-after` | `SNOOPY_CAMERA_STALE_AFTER` | `3m` | When to say that Snoopy isn't recording, if the recorder runs but sends nothing |
 | `-mac` | `SNOOPY_CAMERA_MAC` | the interface's | MAC address to report; set it on a computer that changes between wired and wireless |
 | `-socket` | `SNOOPY_CAMERA_SOCKET` | `/run/snoopy-camera/frames.sock` | Where the recorder sends pictures |
 

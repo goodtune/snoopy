@@ -265,7 +265,7 @@ func TestDirectorShowsOnlyTheUserOnTheScreen(t *testing.T) {
 	if got := step(); got != "" {
 		t.Errorf("after an unreadable picture: %q", got)
 	}
-	now = now.Add(2 * time.Minute)
+	now = now.Add(4 * time.Minute)
 	if got := step(); got != msgNoPicture {
 		t.Errorf("after the pictures stopped: %q", got)
 	}

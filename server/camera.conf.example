@@ -39,8 +39,10 @@
 #SNOOPY_CAMERA_MOTION_HOLD=30s
 
 # Say "Snoopy isn't recording" when no picture has arrived for this long
-# while someone is using the computer.
-#SNOOPY_CAMERA_STALE_AFTER=1m
+# while someone is using the computer. GNOME writes a still screen to disk in
+# batches, up to half a minute apart or more, so keep this to minutes. A
+# recorder that stops is noticed at once.
+#SNOOPY_CAMERA_STALE_AFTER=3m
 
 # MAC address to report. A video recorder may know the camera by it, so set
 # it on a computer that changes between wired and wireless. Empty: that of

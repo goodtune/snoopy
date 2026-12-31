@@ -68,7 +68,7 @@ func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Wr
 	fs.StringVar(&size, "size", "1920x1080", usage("size", "Picture size, WIDTHxHEIGHT; the screen is scaled to fit"))
 	fs.IntVar(&c.FPS, "fps", 5, usage("fps", "Frames per second"))
 	fs.StringVar(&c.Socket, "socket", frames.DefaultSocket, usage("socket", "Unix socket the recorder sends pictures to"))
-	fs.DurationVar(&c.StaleAfter, "stale-after", time.Minute, usage("stale-after", "Say that Snoopy isn't recording when no picture has arrived for this long"))
+	fs.DurationVar(&c.StaleAfter, "stale-after", 3*time.Minute, usage("stale-after", "Say that Snoopy isn't recording when no picture has arrived for this long"))
 	fs.Float64Var(&c.MotionPercent, "motion-percent", 0.1, usage("motion-percent", "Share of the screen, in percent, that has to change to count as motion"))
 	fs.DurationVar(&c.MotionHold, "motion-hold", 30*time.Second, usage("motion-hold", "How long motion lasts after the last change"))
 	fs.StringVar(&c.MAC, "mac", "", usage("mac", "MAC address to report (empty: that of the interface the video recorder connects to)"))
