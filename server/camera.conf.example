@@ -23,8 +23,9 @@
 #SNOOPY_CAMERA_ONVIF_PORT=8000
 #SNOOPY_CAMERA_RTSP_PORT=8555
 
-# Answer ONVIF discovery (UDP 3702). It only reaches the local network; on
-# another network, add the camera to the video recorder by address.
+# Let video recorders (ONVIF, UDP 3702) and snoopy-hub (mDNS, through Avahi)
+# find the camera. That only reaches the local network; on another network,
+# give them its address.
 #SNOOPY_CAMERA_DISCOVERY=1
 
 # Picture size (the screen is scaled to fit, keeping its shape) and frames

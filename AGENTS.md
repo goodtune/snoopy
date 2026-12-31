@@ -43,9 +43,10 @@ duplicate README content here.
 | `server/snoopy-hub.service` | systemd **system** unit (`DynamicUser=yes`, `CAP_NET_BIND_SERVICE` only), installed to `/usr/lib/systemd/system/`, never enabled by the package |
 | `server/hub.conf.example` | Commented `SNOOPY_HUB_*` settings; packaged to `/usr/share/doc/snoopy/` and at the tarball root; every flag must appear in it (tested) |
 | `server/cmd/snoopy-camera/` | Camera CLI (`realMain`, `-version`); exit 0 on signal/-help/-version, 1 runtime error, 2 usage/config error |
-| `server/internal/camera/` | Camera config (`SNOOPY_CAMERA_*`, `ParseConfig`), `source` (frame socket, newest picture per uid), `director` (what is shown: screen, slate or dashboard; motion), `store` (saved video), `metrics`/`dashboard` (the idle picture), picture fitting and stamping, supervised H.264 encoder, RTSP server, `Run` |
+| `server/internal/camera/` | Camera config (`SNOOPY_CAMERA_*`, `ParseConfig`), `source` (frame socket, newest picture per uid), `director` (what is shown: screen, slate or dashboard; motion), `webAPI` (the picture for snoopy-hub, same routes as the recorder), `advertise` (Avahi), `store` (saved video), `metrics`/`dashboard` (the idle picture), picture fitting and stamping, supervised H.264 encoder, RTSP server, `Run` |
 | `server/internal/camera/frames` | Frame socket protocol and `Sender`, the recorder's side of it |
 | `server/internal/camera/onvif` | ONVIF device, media and PullPoint event services, WS-UsernameToken and HTTP Digest sign-in, WS-Discovery |
+| `server/internal/digest` | HTTP Digest shared by snoopy-camera (server) and snoopy-hub (`Transport`, client) |
 | `server/snoopy-camera.service` | systemd **system** unit (`DynamicUser=yes`), installed to `/usr/lib/systemd/system/`, never enabled by the package; needs `/etc/snoopy/camera.conf` |
 | `server/camera.conf.example` | Commented `SNOOPY_CAMERA_*` settings; packaged to `/usr/share/doc/snoopy/` and at the tarball root; every flag must appear in it (tested) |
 | `docs/camera.md` | Camera guide (adopting in UniFi Protect, settings, firewall, security, troubleshooting); packaged to `/usr/share/doc/snoopy/` |

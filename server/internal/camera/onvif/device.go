@@ -40,6 +40,7 @@ type Device struct {
 	Width, Height, FPS, GOP, BitrateKbps int
 	H264Profile                          func() string // Baseline, Main or High
 	Snapshot                             func() ([]byte, error)
+	Web                                  http.Handler // everything outside /onvif/, after signing in; may be nil
 	Logf                                 func(string, ...any)
 
 	now      func() time.Time
@@ -113,15 +114,30 @@ func (d *Device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/onvif/"):
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	case d.Web != nil:
+		if d.signedIn(w, r) {
+			d.Web.ServeHTTP(w, r)
+		}
 	default:
 		http.NotFound(w, r)
 	}
 }
 
-func (d *Device) serveSnapshot(w http.ResponseWriter, r *http.Request) {
-	if ok, _ := d.digestOK(r); !ok {
+// signedIn checks HTTP Digest and otherwise asks for it.
+func (d *Device) signedIn(w http.ResponseWriter, r *http.Request) bool {
+	ok, present := d.digestOK(r)
+	if !ok {
+		if present && !d.staleNonce(r) {
+			d.logOnce("auth", "refused a sign-in from %s", remoteIP(r))
+		}
 		d.challenge(w)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	}
+	return ok
+}
+
+func (d *Device) serveSnapshot(w http.ResponseWriter, r *http.Request) {
+	if !d.signedIn(w, r) {
 		return
 	}
 	b, err := d.Snapshot()

@@ -100,9 +100,16 @@ sudo firewall-cmd --reload
 
 | Port | For |
 | --- | --- |
-| 8000/tcp | ONVIF (`SNOOPY_CAMERA_ONVIF_PORT`) |
+| 8000/tcp | ONVIF and snoopy-hub (`SNOOPY_CAMERA_ONVIF_PORT`); open it to the hub too |
 | 8555/tcp | RTSP (`SNOOPY_CAMERA_RTSP_PORT`); the video goes over the same connection |
 | 3702/udp | ONVIF discovery, only useful on the same network |
+
+## Show it in snoopy-hub
+
+[snoopy-hub](hub.md) reads the same picture, dashboard included, from port
+8000. It finds the camera over mDNS and signs in with what you put in
+`SNOOPY_HUB_CAMERA_LOGINS`. The recorder's own web page, which has no
+password, can then stay on the desktop itself (`SNOOPY_ADDR=127.0.0.1`).
 
 ## Adopt it in UniFi Protect
 
@@ -132,7 +139,7 @@ Flag, then environment, then default. systemd reads the environment from
 | `-addr` | `SNOOPY_CAMERA_ADDR` | `0.0.0.0` | Bind address for ONVIF and RTSP |
 | `-onvif-port` | `SNOOPY_CAMERA_ONVIF_PORT` | `8000` | ONVIF port |
 | `-rtsp-port` | `SNOOPY_CAMERA_RTSP_PORT` | `8555` | RTSP port |
-| `-discovery` | `SNOOPY_CAMERA_DISCOVERY` | `true` | Answer ONVIF discovery |
+| `-discovery` | `SNOOPY_CAMERA_DISCOVERY` | `true` | Let video recorders (ONVIF) and snoopy-hub (mDNS) find the camera |
 | `-size` | `SNOOPY_CAMERA_SIZE` | `1920x1080` | Picture size; the screen is scaled to fit |
 | `-fps` | `SNOOPY_CAMERA_FPS` | `5` | Frames per second (the screen itself is updated once a second) |
 | `-motion-percent` | `SNOOPY_CAMERA_MOTION_PERCENT` | `0.1` | Share of the screen that has to change to count as motion |

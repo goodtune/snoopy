@@ -2,7 +2,6 @@ package onvif
 
 import (
 	"crypto/hmac"
-	"crypto/md5"  //nolint:gosec // HTTP Digest as ONVIF clients speak it
 	"crypto/sha1" //nolint:gosec // WS-UsernameToken's digest
 	"crypto/sha256"
 	"crypto/subtle"
@@ -13,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"snoopy/internal/digest"
 )
 
 const (
@@ -57,11 +58,6 @@ func (d *Device) tokenOK(header *node) (ok, present bool) {
 	return equal(t.text("Username"), d.User) && equal(t.text("Password"), want), true
 }
 
-func md5hex(s string) string {
-	h := md5.Sum([]byte(s)) //nolint:gosec // HTTP Digest
-	return hex.EncodeToString(h[:])
-}
-
 func (d *Device) nonce(t time.Time) string {
 	ts := strconv.FormatInt(t.Unix(), 16)
 	m := hmac.New(sha256.New, d.nonceKey[:])
@@ -90,33 +86,17 @@ func (d *Device) digestOK(r *http.Request) (ok, present bool) {
 	if !strings.EqualFold(scheme, "Digest") {
 		return false, r.Header.Get("Authorization") != ""
 	}
-	p := digestParams(rest)
+	p := digest.Params(rest)
 	if p["uri"] != r.RequestURI || p["realm"] != realm || p["qop"] != "auth" || !d.nonceOK(p["nonce"]) {
 		return false, true
 	}
-	ha1 := md5hex(d.User + ":" + realm + ":" + d.Password)
-	ha2 := md5hex(r.Method + ":" + p["uri"])
-	want := md5hex(strings.Join([]string{ha1, p["nonce"], p["nc"], p["cnonce"], p["qop"], ha2}, ":"))
+	want := digest.Response(d.User, realm, d.Password, r.Method, p["uri"], p["nonce"], p["nc"], p["cnonce"])
 	return equal(p["username"], d.User) && equal(p["response"], want), true
 }
 
-// digestParams parses key=value and key="value" pairs.
-func digestParams(s string) map[string]string {
-	p := map[string]string{}
-	for s = strings.TrimSpace(s); s != ""; {
-		k, rest, ok := strings.Cut(s, "=")
-		if !ok {
-			break
-		}
-		var v string
-		if strings.HasPrefix(rest, `"`) {
-			v, rest, _ = strings.Cut(rest[1:], `"`)
-			_, rest, _ = strings.Cut(rest, ",")
-		} else {
-			v, rest, _ = strings.Cut(rest, ",")
-		}
-		p[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
-		s = strings.TrimSpace(rest)
-	}
-	return p
+// staleNonce reports whether a sign-in was refused only because it answers
+// an old challenge: the client tries again with the new one.
+func (d *Device) staleNonce(r *http.Request) bool {
+	_, rest, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	return !d.nonceOK(digest.Params(rest)["nonce"])
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"snoopy/internal/acmecert"
+	"snoopy/internal/digest"
 	"snoopy/internal/hub/discovery"
 	"snoopy/internal/hub/registry"
 	"snoopy/internal/hub/upstream"
@@ -56,6 +57,9 @@ func Run(ctx context.Context, c Config, o Options) error {
 	// Registry, health probes, discovery and upstream streams.
 	reg := registry.New(nil, logf)
 	client := registry.NewHTTPClient(5*time.Second, 10*time.Second)
+	client.Transport = &digest.Transport{Base: client.Transport, Login: func(server string) (string, string, bool) {
+		return findLogin(c.CameraLogins, reg.List(), server)
+	}}
 	prober := &registry.Prober{Reg: reg, Client: client, Interval: c.ProbeInterval, Timeout: min(c.ProbeInterval, 5*time.Second)}
 	frames := upstream.New(reg.Get, client, logf)
 	frames.OnDrop = prober.Poke

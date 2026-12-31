@@ -283,6 +283,7 @@ func run(ctx context.Context, cfg Config, o Options, who sessions) error {
 		GOP: keyframeSeconds * cfg.FPS, BitrateKbps: maxBitrateKbps,
 		H264Profile: rtsp.profile,
 		Snapshot:    func() ([]byte, error) { return jpegOf(dir.picture()) },
+		Web:         newWebAPI(func() ([]byte, error) { return jpegOf(dir.picture()) }),
 		Logf:        o.Logf,
 	}
 	dev.Init()
@@ -336,6 +337,7 @@ func run(ctx context.Context, cfg Config, o Options, who sessions) error {
 	}
 	if cfg.Discovery {
 		wg.Go(func() { dev.Discover(ctx) })
+		wg.Go(func() { advertise(ctx, cfg.Name, cfg.ONVIFPort, cfg.RTSPPort, o.Version, o.Logf) })
 	}
 	<-ctx.Done()
 	wg.Wait()

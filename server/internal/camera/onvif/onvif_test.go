@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"snoopy/internal/digest"
 )
 
 const user, password = "viewer", "s3cret & <odd>"
@@ -107,11 +109,11 @@ func TestDigest(t *testing.T) {
 		return resp
 	}
 	answer := func(nonce, uri, pw string) string {
-		r := md5hex(strings.Join([]string{md5hex(user + ":" + realm + ":" + pw), nonce, "00000001", "abc", "auth", md5hex("GET:" + uri)}, ":"))
+		r := digest.Response(user, realm, pw, "GET", uri, nonce, "00000001", "abc")
 		return fmt.Sprintf(`Digest username="%s", realm="%s", nonce="%s", uri="%s", qop=auth, nc=00000001, cnonce="abc", response="%s"`, user, realm, nonce, uri, r)
 	}
 	resp := get("")
-	p := digestParams(strings.TrimPrefix(resp.Header.Get("WWW-Authenticate"), "Digest "))
+	p := digest.Params(strings.TrimPrefix(resp.Header.Get("WWW-Authenticate"), "Digest "))
 	if resp.StatusCode != 401 || p["nonce"] == "" {
 		t.Fatalf("no challenge: %d %v", resp.StatusCode, resp.Header)
 	}

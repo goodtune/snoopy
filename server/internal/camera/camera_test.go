@@ -1,6 +1,7 @@
 package camera
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"image/jpeg"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +24,7 @@ import (
 
 	"snoopy/internal/attest/logind"
 	"snoopy/internal/camera/frames"
+	"snoopy/internal/digest"
 )
 
 func envOf(m map[string]string) func(string) (string, bool) {
@@ -396,6 +399,43 @@ func TestCamera(t *testing.T) {
 	}
 	if out, err := probe("wrong"); err == nil {
 		t.Errorf("watched with a wrong password: %s", out)
+	}
+
+	// What snoopy-hub sees.
+	hub := func(pw, path string) (*http.Response, error) {
+		c := http.Client{Transport: &digest.Transport{Base: http.DefaultTransport, Login: func(string) (string, string, bool) { return "viewer", pw, true }}}
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d%s", cfg.ONVIFPort, path), nil)
+		return c.Do(req)
+	}
+	if r, err := hub("wrong", "/sse/image"); err != nil || r.StatusCode != http.StatusUnauthorized {
+		t.Errorf("pictures for a wrong password: %v, %v", r, err)
+	} else {
+		_ = r.Body.Close()
+	}
+	if r, err := hub("hunter2", "/sse/image"); err != nil || r.StatusCode != http.StatusOK {
+		t.Errorf("events: %v, %v", r, err)
+	} else {
+		names := map[string]bool{}
+		sc := bufio.NewScanner(r.Body)
+		for len(names) < 2 && sc.Scan() {
+			name, ok := strings.CutPrefix(sc.Text(), "data: ")
+			if !ok {
+				continue
+			}
+			names[name] = true
+			i, err := hub("hunter2", name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c, err := jpeg.DecodeConfig(i.Body); err != nil || c.Width != 640 {
+				t.Errorf("%s: %v, %v", name, c, err)
+			}
+			_ = i.Body.Close()
+		}
+		_ = r.Body.Close()
+		if len(names) != 2 {
+			t.Errorf("events: %v", names)
+		}
 	}
 
 	// What a player sees is the recorder's picture, then the reason there

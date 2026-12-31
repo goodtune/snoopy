@@ -349,6 +349,8 @@ single connection to each desktop. It uses a self-signed certificate unless
 you give it one (or run it behind a reverse proxy), and it aggregates every
 screen it can find: set `SNOOPY_HUB_USER`/`SNOOPY_HUB_PASSWORD` in
 `/etc/snoopy/hub.conf`.
+Desktops that run [snoopy-camera](docs/camera.md) show it their picture only
+after signing in: put their logins in `SNOOPY_HUB_CAMERA_LOGINS`.
 
 ```bash
 sudo install -m 0600 /usr/share/doc/snoopy/hub.conf.example /etc/snoopy/hub.conf

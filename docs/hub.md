@@ -63,6 +63,23 @@ to `/usr/lib/systemd/system/` and run `sudo systemctl daemon-reload` first.
 
 ## What the desktops need
 
+Best is [snoopy-camera](camera.md) on each desktop: it asks for a sign-in, is
+there before anyone logs in, and shows how the computer is doing while nobody
+uses it. It advertises itself over mDNS (with Avahi running on the desktop).
+
+- Give the hub the user name and password from each desktop's `camera.conf`:
+  `SNOOPY_HUB_CAMERA_LOGINS=desk=viewer:secret,laptop=viewer:other-secret`,
+  by the desktop's name in the hub or its host name. `*` stands for all
+  others.
+- Their firewall must let the hub reach 8000/tcp.
+- Leave the recorder's own web page on the desktop itself
+  (`SNOOPY_ADDR=127.0.0.1`, the default), or each desktop is listed twice.
+- On other subnets add them by address:
+  `SNOOPY_HUB_STATIC=desk=192.0.2.20:8000;rtsp=8555`.
+
+Without snoopy-camera the hub reads the recorder of whoever is logged in,
+which asks for no sign-in:
+
 - snoopy exposed on the LAN: `SNOOPY_ADDR=0.0.0.0` in
   `/etc/snoopy/snoopy.conf` (see [Expose on the LAN](../README.md#expose-on-the-lan)).
   Only then does it advertise `_snoopy._tcp` over mDNS (with Avahi running on
@@ -98,6 +115,7 @@ unset; invalid values exit with status 2.
 | `-user` | `SNOOPY_HUB_USER` | | HTTP Basic user name; with `-password`. Empty: no authentication (logged as a warning) |
 | `-password` | `SNOOPY_HUB_PASSWORD` | | HTTP Basic password; never logged or shown by `-help` (prefer the variable: command lines are visible to local users) |
 | `-static` | `SNOOPY_HUB_STATIC` | | Desktops to list without mDNS: `name=host[:port][;rtsp=PORT],...` (port 8900 by default; IPv6 in brackets) |
+| `-camera-logins` | `SNOOPY_HUB_CAMERA_LOGINS` | | Sign-ins for desktops that run snoopy-camera: `name=user:password,...` by name or host name, `*` for all others; never logged or shown by `-help` |
 | `-probe-interval` | `SNOOPY_HUB_PROBE_INTERVAL` | `15s` | Health-check interval per desktop (minimum `1s`) |
 | `-state-dir` | `SNOOPY_HUB_STATE_DIR` | `/var/lib/snoopy-hub` | Where the self-signed certificate, and the ACME account and certificate (`acme/`), are kept |
 | `-version` | | | Print version information and exit |
@@ -209,9 +227,10 @@ they are set. Like snoopy's own, this API may change before 1.0.
 | From | To | Port | Why |
 | --- | --- | --- | --- |
 | Viewers | Hub | 443/tcp (and 80/tcp for the redirect) | The web app |
-| Hub | Desktops | 8900/tcp | Frames, health checks |
+| Hub | Desktops | 8000/tcp | Frames, health checks (snoopy-camera) |
+| Hub | Desktops | 8900/tcp | The same, from the recorder where there is no snoopy-camera |
 | Hub, desktops | Multicast 224.0.0.251 / ff02::fb | 5353/udp | mDNS |
-| Viewers | Desktops | 8554/tcp | RTSP links (only if used) |
+| Viewers | Desktops | 8555/tcp or 8554/tcp | RTSP links (only if used): snoopy-camera or the recorder |
 
 For example with firewalld on the hub `sudo firewall-cmd --permanent
 --add-service=https --add-service=http --add-service=mdns`, and on a desktop
@@ -237,9 +256,14 @@ address=<hub-ip>/32 port port=8900 protocol=tcp accept'` (then
 - Pages send a strict Content-Security-Policy (only the hub's own scripts,
   styles and images; no framing), `X-Content-Type-Options: nosniff` and
   `Referrer-Policy: no-referrer`, and load nothing from other sites.
-- Desktops still serve their frames over plain HTTP on the LAN to anyone who
-  can reach 8900/tcp; the hub does not change that (restrict that port to the
-  hub with the desktops' firewall).
+- snoopy-camera serves its pictures only after a Digest sign-in: the password
+  does not cross the network, the pictures do, unencrypted. With a `*` sign-in
+  any device that advertises itself as a desktop can ask the hub to sign in
+  and try to guess the password from the answer, so use long random
+  passwords, or name the desktops.
+- The recorder serves its frames over plain HTTP to anyone who can reach
+  8900/tcp; the hub does not change that. Use snoopy-camera instead, or
+  restrict that port to the hub with the desktops' firewall.
 
 ## Troubleshooting
 
@@ -251,6 +275,9 @@ address=<hub-ip>/32 port port=8900 protocol=tcp accept'` (then
 - **A desktop is listed but offline.** The hub probes
   `http://<address>:8900/images/waiting.jpg`; try `curl` from the hub host.
   Withdrawn mDNS entries stay listed as offline for an hour.
+  A desktop with snoopy-camera is also offline while its entry in
+  `SNOOPY_HUB_CAMERA_LOGINS` is missing or wrong: its log says that a sign-in
+  was refused.
 - **Binding port 443 fails** (`permission denied`) when started outside the
   unit: the unit grants `CAP_NET_BIND_SERVICE`; elsewhere use
   `-https-port 8443` or run it through the unit.
