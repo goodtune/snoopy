@@ -355,20 +355,24 @@ func TestCamera(t *testing.T) {
 	cfg.FPS = 25 // so that players find out about the stream sooner
 	cfg.Addr, cfg.ONVIFPort, cfg.RTSPPort, cfg.Discovery = "127.0.0.1", freePort(t), freePort(t), false
 	cfg.Socket = filepath.Join(dir, "frames.sock")
+	cfg.VideoDir = filepath.Join(dir, "video")
+	cfg.stateDir = dir
 	cfg.machineID = filepath.Join(dir, "machine-id")
 	if err := os.WriteFile(cfg.machineID, []byte("0123456789abcdef0123456789abcdef"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	who := &fakeSessions{}
-	who.set(&logind.Session{UID: uint32(os.Getuid()), Class: "user"}, nil) //nolint:gosec // a uid
+	who.set(&logind.Session{UID: uint32(os.Getuid()), Name: "alex", Class: "user"}, nil) //nolint:gosec // a uid
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, cfg, Options{Version: "test", Logf: t.Logf}, who) }()
 	shot := screenshot(t, 640, 360, image.Rect(0, 0, 640, 180))
+	saved := make(chan struct{}, 100)
 	go frames.Sender{
-		Socket: cfg.Socket, Every: 100 * time.Millisecond, Retry: 100 * time.Millisecond, Logf: t.Logf,
+		OnSaved: func() { saved <- struct{}{} },
+		Socket:  cfg.Socket, Every: 100 * time.Millisecond, Retry: 100 * time.Millisecond, Logf: t.Logf,
 		Latest: func() ([]byte, uint64) { return shot, uint64(time.Now().UnixMilli() / 500) }, //nolint:gosec // positive
 	}.Run(ctx)
 
@@ -423,6 +427,14 @@ func TestCamera(t *testing.T) {
 	if err := watch(func(y []byte) bool { return at(y, 20) > 225 && at(y, 300) > 70 && at(y, 300) < 110 }); err != nil {
 		t.Errorf("the screen: %v", err)
 	}
+	for len(saved) > 0 {
+		<-saved
+	}
+	select {
+	case <-saved:
+	case <-time.After(20 * time.Second):
+		t.Error("the recorder is not told that its video is saved")
+	}
 	who.set(nil, nil)
 	if err := watch(func(y []byte) bool { return at(y, 20) < 50 && at(y, 300) < 50 }); err != nil {
 		t.Errorf("the slate: %v", err)
@@ -431,4 +443,212 @@ func TestCamera(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Errorf("run: %v", err)
 	}
+	if v, _ := filepath.Glob(filepath.Join(cfg.VideoDir, "*_alex.mp4")); len(v) != 1 {
+		t.Errorf("saved video: %v", v)
+	}
+	if fi, _ := os.Stat(filepath.Join(dir, "recent-users.json")); fi == nil {
+		t.Error("who used the computer is not remembered")
+	}
+}
+
+func TestDashboard(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, s string) {
+		t.Helper()
+		p := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dev := "Inter-| Receive\n face |bytes packets\n    lo: 9999 1 0 0 0 0 0 0 9999 1 0 0 0 0 0 0\n  eno1: %d 1 0 0 0 0 0 0 %d 1 0 0 0 0 0 0\n veth1: 777777 1 0 0 0 0 0 0 7777777 1 0 0 0 0 0 0\n"
+	write("proc/uptime", "273840.12 100000.00\n")
+	write("proc/loadavg", "0.42 0.35 0.30 1/900 12345\n")
+	write("proc/stat", "cpu  100 0 100 800 0 0 0 0 0 0\ncpu0 1 0 1 8 0\ncpu1 1 0 1 8 0\nintr 5\n")
+	write("proc/meminfo", "MemTotal:       16000000 kB\nMemFree:         1000000 kB\nMemAvailable:   12000000 kB\n")
+	write("proc/net/dev", fmt.Sprintf(dev, 5000000, 1000000))
+	write("sys/class/net/eno1/device/vendor", "x")
+	write("sys/class/hwmon/hwmon0/temp1_input", "47000\n")
+	write("sys/class/hwmon/hwmon1/temp1_input", "255000\n") // not connected
+	now := time.Date(2027, 3, 5, 18, 0, 0, 0, time.UTC)
+	c := collector{root: root}
+	if m := c.collect(now); m.cpu != -1 || m.rx != 0 {
+		t.Errorf("rates from one reading: %+v", m)
+	}
+	write("proc/stat", "cpu  150 0 150 900 0 0 0 0 0 0\ncpu0 1 0 1 8 0\ncpu1 1 0 1 8 0\n")
+	write("proc/net/dev", fmt.Sprintf(dev, 15000000, 2000000))
+	m := c.collect(now.Add(10 * time.Second))
+	if m.cpu != 0.5 || m.cores != 2 || m.temp != 47 || m.rx != 1e6 || m.tx != 1e5 || m.memUsed != 4000000<<10 || m.uptime.Hours() < 76 || m.diskTotal == 0 {
+		t.Errorf("metrics: %+v", m)
+	}
+	for in, want := range map[uint64]string{0: "0 B", 999: "999 B", 1500: "1.5 kB", 4096000000: "4.1 GB", 999999: "1.0 MB"} {
+		if got := size(in); got != want {
+			t.Errorf("size(%d) = %q, want %q", in, got, want)
+		}
+	}
+	if got := span(m.uptime); got != "3 days 4 hours" {
+		t.Errorf("span = %q", got)
+	}
+	visits := []visit{
+		{"alex", now.Add(-50 * time.Hour), now.Add(-48 * time.Hour)},
+		{"a-very-long-user-name", now.Add(-3 * time.Hour), now.Add(-time.Hour)},
+	}
+	pic := dashboard(1920, 1080, msgNobody, "Homework first", panels, m, visits, now)
+	if p := os.Getenv("DASHBOARD_JPEG"); p != "" { // to look at it
+		stamp(pic, "Desk  2027-03-05 18:00:00")
+		b, _ := jpegOf(pic)
+		_ = os.WriteFile(p, b, 0o600)
+	}
+	// Nothing known, a tiny picture and no panels must not break it.
+	dashboard(320, 180, msgLocked, "", panels, metrics{cpu: -1}, nil, now)
+	dashboard(640, 360, msgLocked, "", nil, metrics{}, nil, now)
+}
+
+func TestVisitors(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "v.json")
+	now := time.Date(2027, 3, 5, 16, 0, 0, 0, time.UTC)
+	v := loadVisitors(p, t.Logf)
+	for range 120 {
+		v.seen("alex", now)
+		now = now.Add(time.Second)
+	}
+	v.seen("sam", now)
+	v = loadVisitors(p, t.Logf) // a restart
+	v.seen("sam", now.Add(time.Minute))
+	v.seen("sam", now.Add(time.Hour))
+	if len(v.list) != 3 || v.list[0].User != "alex" || v.list[0].To.Sub(v.list[0].From) < time.Minute || v.list[1].To.Sub(v.list[1].From) != time.Minute {
+		t.Errorf("%+v", v.list)
+	}
+}
+
+func TestIdleIsNotMotion(t *testing.T) {
+	src := newSource(t.Logf)
+	who := &fakeSessions{}
+	events := 0
+	motionNow := false
+	d := newDirector(testConfig(t), src, who, func(b bool) { motionNow = b; events++ }, t.Logf)
+	now := time.Now()
+	step := func() { now = now.Add(time.Second); d.step(now) }
+	alice := logind.Session{UID: 1000, Name: "alice", Class: "user"}
+	who.set(&alice, nil)
+	step()
+	src.latest[1000] = picture{jpeg: screenshot(t, 640, 360, image.Rectangle{}), at: now.Add(time.Second), seq: 1}
+	step()
+	if s := *d.subject.Load(); !motionNow || s.user != "alice" || !s.screen {
+		t.Fatalf("motion %v, subject %+v", motionNow, s)
+	}
+	locked := alice
+	locked.LockedHint = true
+	who.set(&locked, nil)
+	step()
+	if motionNow {
+		t.Error("motion goes on after the screen is locked")
+	}
+	first, before := d.picture(), events
+	for range 120 {
+		step()
+		if s := *d.subject.Load(); s.user != "" {
+			t.Fatalf("saving video of %+v", s)
+		}
+	}
+	if events != before {
+		t.Error("the dashboard counts as motion")
+	}
+	if d.picture() == first {
+		t.Error("the dashboard is not updated")
+	}
+}
+
+func TestStore(t *testing.T) {
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not found")
+	}
+	names, err := availableEncoders(t.Context(), "ffmpeg")
+	if err != nil {
+		t.Skip(err)
+	}
+	// Forty seconds of real video.
+	args := append([]string{"-f", "lavfi", "-t", "40", "-i", "testsrc=s=320x180:r=5"}, "-c:v", names[0], "-pix_fmt", "yuv420p", "-g", "10", "-bf", "0", "-f", "h264", "pipe:1")
+	raw, err := exec.CommandContext(t.Context(), "ffmpeg", args...).Output() //nolint:gosec // test
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sp splitter
+	aus := sp.push(raw)
+	if len(aus) < 190 {
+		t.Fatalf("%d frames", len(aus))
+	}
+	cfg := testConfig(t)
+	cfg.VideoDir = filepath.Join(t.TempDir(), "video")
+	saved := 0
+	s, err := newStore(cfg, func() { saved++ }, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.freeBytes = func(string) (uint64, error) { return 1 << 40, nil }
+	at := time.Date(2027, 3, 5, 16, 0, 0, 0, time.UTC)
+	feed := func(user string, aus []accessUnit) {
+		for _, au := range aus {
+			s.frame(saveFrame{au, at, user})
+			at = at.Add(200 * time.Millisecond)
+		}
+	}
+	feed("alex", aus[:100])
+	feed("", aus[100:120]) // locked
+	feed("sam/../x", aus[120:190])
+	s.close(at)
+	files, _ := filepath.Glob(filepath.Join(cfg.VideoDir, "*"))
+	if len(files) != 2 || filepath.Base(files[0]) != "2027-03-05_16-00-00_alex.mp4" || filepath.Base(files[1]) != "2027-03-05_16-00-24_sam-..-x.mp4" {
+		t.Fatalf("files %v", files)
+	}
+	if saved < 4 {
+		t.Errorf("reported as saved %d times", saved)
+	}
+	for i, want := range []string{"100", "70"} {
+		out, err := exec.CommandContext(t.Context(), "ffprobe", "-v", "error", "-count_frames", "-show_entries", //nolint:gosec // test
+			"stream=nb_read_frames,duration", "-of", "csv=p=0", files[i]).CombinedOutput()
+		if err != nil || !strings.HasSuffix(strings.TrimSpace(string(out)), want) {
+			t.Errorf("%s: %s, %v; want %s frames", files[i], out, err, want)
+		}
+		if fi, _ := os.Stat(files[i]); fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s: mode %v", files[i], fi.Mode())
+		}
+	}
+	if fi, _ := os.Stat(cfg.VideoDir); fi.Mode().Perm() != 0o700 {
+		t.Errorf("directory mode %v", fi.Mode())
+	}
+
+	// Age and space.
+	old := at.Add(-31 * 24 * time.Hour)
+	if err := os.Chtimes(files[0], old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(files[1], at, at); err != nil {
+		t.Fatal(err)
+	}
+	s.tidy(at)
+	if _, err := os.Stat(files[0]); err == nil {
+		t.Error("old video is kept")
+	}
+	if _, err := os.Stat(files[1]); err != nil {
+		t.Error("new video is gone")
+	}
+	s.freeBytes = func(string) (uint64, error) { return 1 << 30, nil }
+	s.tidy(at)
+	if left, _ := filepath.Glob(filepath.Join(cfg.VideoDir, "*")); len(left) != 0 || !s.outOfSpace {
+		t.Errorf("nearly full: %v left, stopped %v", left, s.outOfSpace)
+	}
+	feed("alex", aus[:20])
+	if left, _ := filepath.Glob(filepath.Join(cfg.VideoDir, "*")); len(left) != 0 {
+		t.Error("saving on a full disk")
+	}
+	s.freeBytes = func(string) (uint64, error) { return 1 << 40, nil }
+	at = at.Add(tidyEvery)
+	feed("alex", aus[:20])
+	if s.f == nil {
+		t.Error("not saving again when there is room")
+	}
+	s.close(at)
 }

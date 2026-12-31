@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"image"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -41,6 +42,13 @@ type sessions interface {
 	ActiveSession(seat string) (*logind.Session, error)
 }
 
+// subject is what the camera is looking at.
+type subject struct {
+	user   string // whose session is on the screen and unlocked, or ""
+	uid    uint32
+	screen bool // their screen is shown, not a message
+}
+
 // director decides, picture by picture, what the camera shows.
 type director struct {
 	cfg      Config
@@ -51,10 +59,17 @@ type director struct {
 
 	shown    atomic.Pointer[image.YCbCr]
 	onMotion func(bool)
+	subject  atomic.Pointer[subject]
+
+	computer collector
+	visitors *visitors
+	metrics  metrics
+	measured time.Time // when metrics were read
 
 	base     *image.YCbCr // the screen or slate, without the stamp
 	msg      string       // the slate shown, "" for the screen
 	uid      uint32
+	user     string
 	since    time.Time // when uid's unlocked session came to the screen
 	seq      uint64
 	stamped  string
@@ -65,11 +80,14 @@ type director struct {
 func newDirector(cfg Config, src *source, s sessions, onMotion func(bool), logf func(string, ...any)) *director {
 	d := &director{
 		cfg: cfg, src: src, sessions: s, logf: logf, onMotion: onMotion,
-		motion: newMotion(cfg.MotionPercent, cfg.MotionHold),
+		motion:   newMotion(cfg.MotionPercent, cfg.MotionHold),
+		computer: collector{root: "/"},
+		visitors: loadVisitors(visitsFile(cfg.stateDir), logf),
 	}
 	// Something to encode until the first step.
 	d.base = slate(cfg.Width, cfg.Height, msgNoPicture)
 	d.shown.Store(cloneCanvas(d.base))
+	d.subject.Store(&subject{})
 	return d
 }
 
@@ -85,13 +103,16 @@ func (d *director) decide(now time.Time) (picture, uint32, string) {
 	case s == nil || s.Class != "user" && s.Class != "user-early" && s.Class != "user-light" && s.Class != "user-incomplete":
 		d.since = time.Time{}
 		return picture{}, 0, msgNobody
-	case s.LockedHint:
+	}
+	if s.LockedHint {
 		d.since = time.Time{}
 		return picture{}, s.UID, msgLocked
 	}
 	if d.since.IsZero() || s.UID != d.uid {
 		d.since = now
 	}
+	d.user = s.Name
+	d.visitors.seen(s.Name, now)
 	// A picture from before the screen was locked is not what is on it now.
 	p, ok := d.src.newest(s.UID)
 	switch fresh := ok && !p.at.Before(d.since); {
@@ -106,11 +127,21 @@ func (d *director) decide(now time.Time) (picture, uint32, string) {
 // step updates the picture and the motion state. It is called about twice a
 // second.
 func (d *director) step(now time.Time) {
+	// Read all the time, so that the rates are always recent.
+	fresh := now.Sub(d.measured) >= measureEvery || now.Before(d.measured)
+	if fresh {
+		d.metrics, d.measured = d.computer.collect(now), now
+	}
+	d.user = ""
 	p, uid, msg := d.decide(now)
 	switch {
 	case msg != "":
-		if msg != d.msg || uid != d.uid {
-			d.show(msg)
+		idle := msg == msgNobody || msg == msgLocked
+		if changed := msg != d.msg || uid != d.uid; changed || idle && fresh {
+			if changed {
+				d.logf("showing %q", msg)
+			}
+			d.show(msg, idle, now)
 		}
 	case p.seq == d.badSeq:
 		// The last picture could not be read; keep what is shown.
@@ -131,6 +162,9 @@ func (d *director) step(now time.Time) {
 		d.seq = p.seq
 	}
 	d.uid = uid
+	if s := (subject{user: d.user, uid: uid, screen: d.msg == ""}); s != *d.subject.Load() {
+		d.subject.Store(&s)
+	}
 	if s := d.cfg.Name + "  " + now.Format("2006-01-02 15:04:05"); s != d.stamped {
 		c := cloneCanvas(d.base)
 		stamp(c, s)
@@ -143,10 +177,25 @@ func (d *director) step(now time.Time) {
 	}
 }
 
-func (d *director) show(msg string) {
-	d.logf("showing %q", msg)
-	d.base, d.msg, d.stamped = slate(d.cfg.Width, d.cfg.Height, msg), msg, ""
+// measureEvery is how often the dashboard's figures are updated.
+const measureEvery = 5 * time.Second
+
+func (d *director) show(msg string, idle bool, now time.Time) {
+	if idle {
+		d.base = dashboard(d.cfg.Width, d.cfg.Height, msg, d.cfg.IdleText, d.cfg.IdlePanels, d.metrics, d.visitors.list, now)
+		d.motion.stop()
+	} else {
+		d.base = slate(d.cfg.Width, d.cfg.Height, msg)
+	}
+	d.msg, d.stamped = msg, ""
 	d.motion.reset()
+}
+
+func visitsFile(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "recent-users.json")
 }
 
 // stepEvery is how often the director looks at the session and for a new
@@ -238,9 +287,27 @@ func run(ctx context.Context, cfg Config, o Options, who sessions) error {
 	}
 	dev.Init()
 	dir = newDirector(cfg, src, who, dev.SetMotion, o.Logf)
+	publish := rtsp.publish
+	var st *store
+	if cfg.Video {
+		st, err = newStore(cfg, func() {
+			// Only what shows the user's own screen replaces their recording.
+			if s := dir.subject.Load(); s.screen {
+				src.saved(s.uid)
+			}
+		}, o.Logf)
+		if err != nil {
+			_ = l.Close()
+			return err
+		}
+		publish = func(au accessUnit) {
+			rtsp.publish(au)
+			st.add(saveFrame{au: au, at: time.Now(), user: dir.subject.Load().user})
+		}
+	}
 	enc := &encoder{
 		ffmpeg: ffmpeg, names: names, w: cfg.Width, h: cfg.Height, fps: cfg.FPS,
-		picture: dir.picture, publish: rtsp.publish, logf: o.Logf,
+		picture: dir.picture, publish: publish, logf: o.Logf,
 		minBackoff: time.Second, maxBackoff: 30 * time.Second,
 	}
 
@@ -264,6 +331,9 @@ func run(ctx context.Context, cfg Config, o Options, who sessions) error {
 			cancel(err)
 		}
 	})
+	if st != nil {
+		wg.Go(func() { st.run(ctx) })
+	}
 	if cfg.Discovery {
 		wg.Go(func() { dev.Discover(ctx) })
 	}

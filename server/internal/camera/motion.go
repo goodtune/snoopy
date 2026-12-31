@@ -63,6 +63,9 @@ func (m *motion) screen(c *image.YCbCr, r image.Rectangle, now time.Time) {
 // trigger reports activity seen some other way (someone logged in).
 func (m *motion) trigger(now time.Time) { m.until = now.Add(m.hold) }
 
+// stop ends motion at once: nobody is there to cause it.
+func (m *motion) stop() { m.until = time.Time{} }
+
 // reset forgets the last picture, so the next one is not compared with it.
 func (m *motion) reset() { m.prev = nil }
 

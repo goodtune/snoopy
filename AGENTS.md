@@ -18,6 +18,7 @@ duplicate README content here.
 | `server/rtsp.go` | Optional RTSP stream: `rtspConfig`, `frameHub`, encoder selection (`parseEncoders`, `encoderCandidates`), `ffmpegArgs`, access-unit splitters, supervised encoder (`rtspStreamer.supervise`), gortsplib server handler |
 | `server/config.go` | Flags and their `SNOOPY_*` env defaults (`envDefaults`, incl. `bool`), managed mode (`loadManagedFile`, pure `resolveConfig`) |
 | `server/record.go` | Screencast loop (`recordLoop`, `rotate`, `screencaster`), restart/backoff and stall detection |
+| `server/cleanup.go` | `cleaner` and `savedLog`: with `-keep-recordings=false`, deletes a recording once snoopy-camera has reported all of it as saved |
 | `server/events.go` | Session events (`sessionEvents`): lock/unlock, resume, screencast `Error`, from D-Bus signals |
 | `server/greeter.go` | Session check at startup: greeter-only or text-only (`tty`) sessions mean exit 0 (pure `greeterOnly`/`textOnly`/`skipReason` over `userSessionSource`, backed by `internal/attest/logind`) |
 | `server/snoopy.service` | systemd **user** unit, installed to `/usr/lib/systemd/user/`; reads optional `EnvironmentFile`s `/etc/snoopy/snoopy.conf` and `%h/.config/snoopy/snoopy.conf` |
@@ -38,7 +39,7 @@ duplicate README content here.
 | `server/snoopy-hub.service` | systemd **system** unit (`DynamicUser=yes`, `CAP_NET_BIND_SERVICE` only), installed to `/usr/lib/systemd/system/`, never enabled by the package |
 | `server/hub.conf.example` | Commented `SNOOPY_HUB_*` settings; packaged to `/usr/share/doc/snoopy/` and at the tarball root; every flag must appear in it (tested) |
 | `server/cmd/snoopy-camera/` | Camera CLI (`realMain`, `-version`); exit 0 on signal/-help/-version, 1 runtime error, 2 usage/config error |
-| `server/internal/camera/` | Camera config (`SNOOPY_CAMERA_*`, `ParseConfig`), `source` (frame socket, newest picture per uid), `director` (what is shown: screen or slate; motion), picture fitting and stamping, supervised H.264 encoder, RTSP server, `Run` |
+| `server/internal/camera/` | Camera config (`SNOOPY_CAMERA_*`, `ParseConfig`), `source` (frame socket, newest picture per uid), `director` (what is shown: screen, slate or dashboard; motion), `store` (saved video), `metrics`/`dashboard` (the idle picture), picture fitting and stamping, supervised H.264 encoder, RTSP server, `Run` |
 | `server/internal/camera/frames` | Frame socket protocol and `Sender`, the recorder's side of it |
 | `server/internal/camera/onvif` | ONVIF device, media and PullPoint event services, WS-UsernameToken and HTTP Digest sign-in, WS-Discovery |
 | `server/snoopy-camera.service` | systemd **system** unit (`DynamicUser=yes`), installed to `/usr/lib/systemd/system/`, never enabled by the package; needs `/etc/snoopy/camera.conf` |

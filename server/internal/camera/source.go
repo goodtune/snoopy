@@ -40,6 +40,7 @@ type source struct {
 	mu      sync.Mutex
 	latest  map[uint32]picture
 	senders map[uint32]int
+	conns   map[*net.UnixConn]uint32
 	total   int
 	seq     uint64
 }
@@ -47,7 +48,7 @@ type source struct {
 func newSource(logf func(string, ...any)) *source {
 	return &source{
 		logf: logf, now: time.Now, peerUID: peerUID,
-		latest: map[uint32]picture{}, senders: map[uint32]int{},
+		latest: map[uint32]picture{}, senders: map[uint32]int{}, conns: map[*net.UnixConn]uint32{},
 	}
 }
 
@@ -132,6 +133,14 @@ func (s *source) receive(ctx context.Context, c *net.UnixConn, uid uint32) {
 	defer func() { _ = c.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
+	s.mu.Lock()
+	s.conns[c] = uid
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.conns, c)
+		s.mu.Unlock()
+	}()
 	s.logf("recorder of uid %d connected", uid)
 	for {
 		b, err := frames.Read(c)
@@ -145,6 +154,19 @@ func (s *source) receive(ctx context.Context, c *net.UnixConn, uid uint32) {
 		s.seq++
 		s.latest[uid] = picture{jpeg: b, at: s.now(), seq: s.seq}
 		s.mu.Unlock()
+	}
+}
+
+// saved tells uid's recorder that the video up to now is safely stored.
+func (s *source) saved(uid uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c, u := range s.conns {
+		if u == uid {
+			// A recorder that does not read these misses out, no more.
+			_ = c.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
+			_, _ = c.Write([]byte{frames.Saved})
+		}
 	}
 }
 

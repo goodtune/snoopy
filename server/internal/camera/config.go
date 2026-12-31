@@ -9,6 +9,8 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -38,9 +40,17 @@ type Config struct {
 	MotionHold    time.Duration
 	MAC           string
 	Discovery     bool
+	IdlePanels    []string
+	IdleText      string
+	Video         bool
+	VideoDir      string
+	VideoSegment  time.Duration
+	VideoDays     int
+	VideoFreeGB   int
 	ShowVersion   bool
 
 	machineID string // file with the machine ID
+	stateDir  string // "": keep nothing
 }
 
 // EnvName returns the environment variable for flag name.
@@ -57,8 +67,8 @@ func usage(name, text string) string { return fmt.Sprintf("%s (env %s)", text, E
 func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Writer) (Config, error) {
 	fs := flag.NewFlagSet("snoopy-camera", flag.ContinueOnError)
 	fs.SetOutput(out)
-	c := Config{machineID: "/etc/machine-id"}
-	var size string
+	c := Config{machineID: "/etc/machine-id", stateDir: os.Getenv("STATE_DIRECTORY")}
+	var size, idle string
 	fs.StringVar(&c.Addr, "addr", "0.0.0.0", usage("addr", "Bind address for ONVIF and RTSP"))
 	fs.IntVar(&c.ONVIFPort, "onvif-port", 8000, usage("onvif-port", "ONVIF port (HTTP)"))
 	fs.IntVar(&c.RTSPPort, "rtsp-port", 8555, usage("rtsp-port", "RTSP port (TCP); the recorder's own stream uses 8554"))
@@ -73,6 +83,13 @@ func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Wr
 	fs.DurationVar(&c.MotionHold, "motion-hold", 30*time.Second, usage("motion-hold", "How long motion lasts after the last change"))
 	fs.StringVar(&c.MAC, "mac", "", usage("mac", "MAC address to report (empty: that of the interface the video recorder connects to)"))
 	fs.BoolVar(&c.Discovery, "discovery", true, usage("discovery", "Answer ONVIF discovery on the local network (UDP 3702)"))
+	fs.StringVar(&idle, "idle-panels", strings.Join(panels, ","), usage("idle-panels", "What to show about this computer while nobody is using it, in this order; none shows only why"))
+	fs.StringVar(&c.IdleText, "idle-text", "", usage("idle-text", "A line of your own to show while nobody is using this computer"))
+	fs.BoolVar(&c.Video, "video", true, usage("video", "Save the video in -video-dir"))
+	fs.StringVar(&c.VideoDir, "video-dir", "/var/lib/snoopy-camera/video", usage("video-dir", "Directory for saved video"))
+	fs.DurationVar(&c.VideoSegment, "video-segment", 30*time.Minute, usage("video-segment", "Length of one video file"))
+	fs.IntVar(&c.VideoDays, "video-days", 30, usage("video-days", "Delete saved video after this many days (0 keeps it)"))
+	fs.IntVar(&c.VideoFreeGB, "video-free-gb", 10, usage("video-free-gb", "Gigabytes to leave free on the disk: the oldest video is deleted first"))
 	fs.BoolVar(&c.ShowVersion, "version", false, "Print version information and exit")
 
 	// Environment values become the flags' defaults, so -help shows what is
@@ -88,7 +105,7 @@ func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Wr
 			envPassword = v
 			return
 		}
-		if f.Name == "discovery" {
+		if f.Name == "discovery" || f.Name == "video" {
 			switch strings.ToLower(v) {
 			case "yes":
 				v = "true"
@@ -124,6 +141,15 @@ func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Wr
 			return c, fmt.Errorf("host name: %w (set -name)", err)
 		}
 		c.Name, _, _ = strings.Cut(h, ".")
+	}
+	if idle = strings.TrimSpace(idle); idle != "none" {
+		for _, p := range strings.Split(idle, ",") {
+			p = strings.ToLower(strings.TrimSpace(p))
+			if !slices.Contains(panels, p) {
+				return c, fmt.Errorf("-idle-panels: %q is not one of %s", p, strings.Join(panels, ", "))
+			}
+			c.IdlePanels = append(c.IdlePanels, p)
+		}
 	}
 	w, h, ok := strings.Cut(strings.ToLower(size), "x")
 	var errW, errH error
@@ -168,6 +194,15 @@ func (c *Config) validate() error {
 	}
 	if c.MotionHold < time.Second {
 		errs = append(errs, "-motion-hold must be at least 1s")
+	}
+	if c.Video && !filepath.IsAbs(c.VideoDir) {
+		errs = append(errs, "-video-dir must be an absolute path")
+	}
+	if c.VideoSegment < time.Minute {
+		errs = append(errs, "-video-segment must be at least 1m")
+	}
+	if c.VideoDays < 0 || c.VideoDays > 36500 || c.VideoFreeGB < 0 || c.VideoFreeGB > 1<<20 {
+		errs = append(errs, "-video-days and -video-free-gb must not be negative")
 	}
 	if c.MAC != "" {
 		m, err := net.ParseMAC(c.MAC)

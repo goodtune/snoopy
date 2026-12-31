@@ -265,6 +265,7 @@ func resolveConfig(mf managedFile, lookupEnv func(string) (string, bool), args [
 	envPassword := env.string("rtsp-password", "")
 	fset.IntVar(&o.rtsp.maxHeight, "rtsp-max-height", env.int("rtsp-max-height", 1080), usage("rtsp-max-height", "Downscale RTSP frames taller than this many pixels (0 keeps the source size)"))
 	fset.StringVar(&o.cameraSocket, "camera-socket", env.string("camera-socket", frames.DefaultSocket), usage("camera-socket", "Unix socket of snoopy-camera, which gets the pictures while it is running (none disables)"))
+	fset.BoolVar(&o.keepRecordings, "keep-recordings", env.bool("keep-recordings", true), usage("keep-recordings", "Keep recordings in -out that snoopy-camera has saved as well; false deletes each one once it is saved"))
 	fset.BoolVar(&showVersion, "version", false, "Print version information and exit")
 	if managed {
 		fset.Usage = func() {

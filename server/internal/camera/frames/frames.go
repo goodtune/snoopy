@@ -1,9 +1,11 @@
 // Package frames carries captured screen pictures from the recorder (a user
 // service) to snoopy-camera (a system service) over a local Unix socket.
 //
-// The protocol is one way: each message is the 4 bytes "SNPF", a big-endian
+// Each message to the camera is the 4 bytes "SNPF", a big-endian
 // uint32 length and that many bytes of JPEG. The receiver learns who is
-// sending from the socket's peer credentials, never from the messages.
+// sending from the socket's peer credentials, never from the messages. The
+// camera answers with a Saved byte every few seconds while it is storing the
+// video of that user's screen.
 package frames
 
 import (
@@ -23,6 +25,9 @@ const DefaultSocket = "/run/snoopy-camera/frames.sock"
 const MaxBytes = 32 << 20
 
 const magic = "SNPF"
+
+// Saved is what the camera sends when the video up to now is on its disk.
+const Saved = 'S'
 
 // Write sends one picture.
 func Write(w io.Writer, jpeg []byte) error {
@@ -66,6 +71,8 @@ type Sender struct {
 	Every  time.Duration // how often Latest is checked
 	Retry  time.Duration // wait before connecting again
 	Logf   func(string, ...any)
+	// OnSaved, if set, is called for every Saved.
+	OnSaved func()
 }
 
 // Run sends until ctx is done.
@@ -74,6 +81,7 @@ func (s Sender) Run(ctx context.Context) {
 		conn, err := net.DialTimeout("unix", s.Socket, 5*time.Second)
 		if err == nil {
 			s.Logf("Sending pictures to snoopy-camera")
+			go s.answers(conn)
 			err = s.send(ctx, conn)
 			_ = conn.Close()
 			if ctx.Err() == nil {
@@ -84,6 +92,20 @@ func (s Sender) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-time.After(s.Retry):
+		}
+	}
+}
+
+// answers reads what the camera says until the connection is closed.
+func (s Sender) answers(conn net.Conn) {
+	buf := make([]byte, 64)
+	for {
+		n, err := conn.Read(buf)
+		if n > 0 && s.OnSaved != nil && buf[n-1] == Saved {
+			s.OnSaved()
+		}
+		if err != nil {
+			return
 		}
 	}
 }

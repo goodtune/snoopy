@@ -223,9 +223,10 @@ service reads optional files `/etc/snoopy/snoopy.conf` (all users), then
 | `-rtsp-password` | `SNOOPY_RTSP_PASSWORD` | | RTSP password; never logged or shown by `-help` (prefer the variable: command lines are visible to local users) |
 | `-rtsp-max-height` | `SNOOPY_RTSP_MAX_HEIGHT` | `1080` | Scale taller frames down to this height (aspect kept, even sizes); `0` keeps the source size |
 | `-camera-socket` | `SNOOPY_CAMERA_SOCKET` | `/run/snoopy-camera/frames.sock` | Local socket of [snoopy-camera](#the-screen-as-a-security-camera-snoopy-camera), which gets the pictures while it is running; `none` sends it nothing |
+| `-keep-recordings` | `SNOOPY_KEEP_RECORDINGS` | `true` | `false` deletes each recording once snoopy-camera has saved all of it in its own place |
 | `-version` | | | Print version information and exit |
 
-Recorded segments are never deleted by Snoopy; prune `~/.cache/snoopy/video`
+Unless `-keep-recordings` is off, recorded segments are never deleted by Snoopy; prune `~/.cache/snoopy/video`
 yourself (for example with a systemd timer or `find -mtime`).
 
 ### Managed mode
@@ -350,8 +351,9 @@ screen to a video recorder as an ONVIF network camera: H.264 over RTSP, with
 motion events when something changes on the screen. It is made for UniFi
 Protect and uses the parts of ONVIF Profile S that such recorders need. The
 camera is there from boot; when nobody is logged in, the session is locked or
-the recorder has stopped, the picture says so. It always requires a user name
-and password.
+the recorder has stopped, the picture says so; while nobody is using the
+computer it shows a dashboard of the machine. It also saves the video where
+the user cannot delete it. It always requires a user name and password.
 
 ```bash
 sudo install -m 0600 /usr/share/doc/snoopy/camera.conf.example /etc/snoopy/camera.conf
