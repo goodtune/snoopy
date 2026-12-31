@@ -7,17 +7,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
 // frameFollower keeps the newest frame of the recording in progress.
 //
-// GNOME Shell's software (VP8/WebM) screencast pipeline runs vp8enc with
+// GNOME Shell records H.264 in fragmented MP4 or VP8 in WebM, depending on
+// which pipeline works on the machine. The VP8 one runs vp8enc with
 // keyframe-mode=disabled: a segment has a single keyframe, its first frame,
 // and every later frame depends on all the frames before it. No frame can be
 // decoded without decoding the segment from its start, so a one-shot ffmpeg
@@ -26,12 +29,18 @@ import (
 // the first frame).
 //
 // Instead one long-lived ffmpeg per segment decodes the file as GNOME
-// appends to it, like `tail -f`, and writes at most one JPEG per second of
+// appends to it, like `tail -f` (MP4 is rearranged on the way, see
+// tailMP4), and writes at most one JPEG per second of
 // recording (GNOME's pipewiresrc resends the last frame every second on a
 // static screen, so the final state after a change is always emitted). The
 // capture loop publishes the newest one. When a newer segment appears the
 // follower moves to it and never goes back to a segment it left: during
 // the overlap at a segment change the old file still gets its last writes.
+//
+// A path is not enough to identify a segment: when GNOME's first pipeline
+// fails, it deletes the file and creates it again under the same name a few
+// seconds later. The decoder is therefore restarted when the file at the
+// path is no longer the one it has open.
 type frameFollower struct {
 	dir    string
 	ffmpeg string
@@ -50,6 +59,7 @@ type frameFollower struct {
 	mu     sync.Mutex
 	latest []byte
 	seq    uint64
+	at     time.Time // when latest was decoded
 }
 
 // maxFrameBytes bounds one JPEG read from ffmpeg.
@@ -63,10 +73,19 @@ func (f *frameFollower) Latest() ([]byte, uint64) {
 	return f.latest, f.seq
 }
 
+// LastFrame returns the sequence number of the newest frame and when it was
+// decoded (the zero time before the first).
+func (f *frameFollower) LastFrame() (uint64, time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.seq, f.at
+}
+
 func (f *frameFollower) set(jpeg []byte) {
 	f.mu.Lock()
 	f.latest = jpeg
 	f.seq++
+	f.at = time.Now()
 	f.mu.Unlock()
 }
 
@@ -78,6 +97,7 @@ func (f *frameFollower) Run(ctx context.Context) {
 		done    chan struct{}
 	)
 	retired := map[string]bool{}
+	var modified time.Time // of current, when last seen
 	defer func() {
 		if stop != nil {
 			stop()
@@ -87,13 +107,16 @@ func (f *frameFollower) Run(ctx context.Context) {
 	t := time.NewTicker(f.poll)
 	defer t.Stop()
 	for {
-		if p, err := f.newest(f.dir); err == nil && p != current && !retired[p] {
+		if fi, err := os.Stat(current); err == nil {
+			modified = fi.ModTime()
+		}
+		if p, err := f.newest(f.dir); err == nil && p != current && !retired[p] && !olderThan(p, modified) {
 			if stop != nil {
 				stop()
 				<-done
 				retired[current] = true
 			}
-			current = p
+			current, modified = p, time.Time{}
 			fctx, cancel := context.WithCancel(ctx)
 			stop = cancel
 			done = make(chan struct{})
@@ -111,34 +134,92 @@ func (f *frameFollower) Run(ctx context.Context) {
 	}
 }
 
-// followFile decodes path until ctx is done, restarting ffmpeg (from the
-// start of the file) with backoff if it fails.
+// olderThan reports whether path was last written before t. The newest file is
+// older than the current one only while the current one is missing: deleted
+// and perhaps about to be created again. That is no reason to show an old
+// recording.
+func olderThan(path string, t time.Time) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.ModTime().Before(t)
+}
+
+// errReplaced ends a decoder whose file is no longer the one at its path.
+var errReplaced = errors.New("recording file replaced")
+
+// followFile decodes path until ctx is done. It restarts ffmpeg from the
+// start of the file: at once if the file was replaced, with backoff if
+// decoding fails.
 func (f *frameFollower) followFile(ctx context.Context, path string) {
+	const firstBackoff = 5 * time.Second
 	f.logf("Following %s for the live view", filepath.Base(path))
-	backoff := 5 * time.Second
+	backoff := firstBackoff
 	for {
 		err := f.decode(ctx, path)
 		if ctx.Err() != nil {
 			return
 		}
-		f.logf("Live view decoder for %s stopped, restarting in %s: %v", filepath.Base(path), backoff, err)
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(backoff):
+		wait := backoff
+		switch {
+		case errors.Is(err, errReplaced):
+			f.logf("%s was replaced, following the new file for the live view", filepath.Base(path))
+			backoff = firstBackoff
+			continue
+		case errors.Is(err, fs.ErrNotExist):
+			wait = f.poll // deleted, perhaps about to be created again
+		default:
+			f.logf("Live view decoder for %s stopped, restarting in %s: %v", filepath.Base(path), backoff, err)
+			backoff = min(backoff*2, time.Minute)
 		}
-		backoff = min(backoff*2, time.Minute)
+		if waitPoll(ctx, wait) != nil {
+			return
+		}
 	}
 }
 
-// decode runs one ffmpeg over path, fed by tailFile, and stores each JPEG
-// it writes.
-func (f *frameFollower) decode(ctx context.Context, path string) error {
+// openedFile tells whether the file at a path is still the one opened. The
+// file must stay open meanwhile, so that its inode number is not reused.
+type openedFile struct {
+	path string
+	info os.FileInfo
+	mu   sync.Mutex
+	size int64 // largest seen
+}
+
+// replaced reports whether another file took the opened one's place at the
+// path, or it was truncated to be written again. A missing file does not
+// count: it may be about to be created again.
+func (o *openedFile) replaced() bool {
+	fi, err := os.Stat(o.path)
+	if err != nil {
+		return false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !os.SameFile(fi, o.info) || fi.Size() < o.size {
+		return true
+	}
+	o.size = fi.Size()
+	return false
+}
+
+// decode runs one ffmpeg over path, fed by tailRecording, and stores each
+// JPEG it writes. It returns errReplaced if the file at path changes identity.
+func (f *frameFollower) decode(parent context.Context, path string) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	opened := &openedFile{path: path, info: info, size: info.Size()}
+
+	ctx, cancel := context.WithCancelCause(parent)
+	var helpers sync.WaitGroup
+	// Runs before file.Close: both helpers use the open file.
+	defer func() { cancel(nil); helpers.Wait() }()
 
 	select_ := fmt.Sprintf("select='isnan(prev_selected_t)+gte(t-prev_selected_t,%g)'", f.every.Seconds())
 	cmd := exec.CommandContext(ctx, f.ffmpeg, //nolint:gosec // ffmpeg from PATH, arguments fixed
@@ -166,25 +247,44 @@ func (f *frameFollower) decode(ctx context.Context, path string) error {
 		return err
 	}
 
-	feedCtx, stopFeed := context.WithCancel(ctx)
-	defer stopFeed()
-	go func() {
-		_ = tailFile(feedCtx, stdin, file, f.poll)
+	helpers.Go(func() {
+		for waitPoll(ctx, f.poll) == nil {
+			if opened.replaced() {
+				cancel(errReplaced)
+				return
+			}
+		}
+	})
+	fed := make(chan error, 1)
+	helpers.Go(func() {
+		fed <- tailRecording(ctx, stdin, file, f.poll)
 		_ = stdin.Close()
-	}()
+	})
 	readErr := readJPEGs(stdout, maxFrameBytes, f.set)
+	if readErr != nil {
+		cancel(readErr) // ffmpeg would block on the unread output
+	}
 	waitErr := cmd.Wait()
-	if ctx.Err() != nil {
-		return ctx.Err()
+	if parent.Err() != nil {
+		return parent.Err()
+	}
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	if opened.replaced() { // noticed by ffmpeg or the feeder first
+		return errReplaced
+	}
+	cancel(nil)
+	// ffmpeg going away breaks the pipe or, if the feeder was waiting for
+	// data, cancels it; anything else is a problem with the recording.
+	if err := <-fed; err != nil && !errors.Is(err, syscall.EPIPE) && !errors.Is(err, os.ErrClosed) && !errors.Is(err, context.Canceled) {
+		return fmt.Errorf("read recording: %w", err)
 	}
 	if waitErr != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return fmt.Errorf("%w: %s", waitErr, msg)
 		}
 		return waitErr
-	}
-	if readErr != nil {
-		return readErr
 	}
 	return errors.New("ffmpeg exited")
 }
@@ -204,10 +304,8 @@ func tailFile(ctx context.Context, w io.Writer, r io.Reader, poll time.Duration)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return err
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(poll):
+		if err := waitPoll(ctx, poll); err != nil {
+			return err
 		}
 	}
 }

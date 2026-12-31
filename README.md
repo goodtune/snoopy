@@ -160,6 +160,11 @@ fallback, a segment file that has not grown for `-stall-timeout` while
 unlocked is restarted (at most once per timeout); a static screen grows
 slowly, so an occasional extra segment on an idle desktop is expected.
 
+**Live view.** GNOME Shell records MP4 (H.264) or WebM (VP8), whichever works
+on the machine. With `ffmpeg` installed the server decodes the newest segment
+while it is being written, and starts again if GNOME deletes the file and
+creates it anew under the same name.
+
 ### Exit status and restarts
 
 Exit status is `0` when stopped by SIGINT/SIGTERM (e.g. `systemctl --user
@@ -275,8 +280,17 @@ desktop, or open `rtsp://<host>:8554/` (any path works) directly.
   itself): open `8554/tcp` (`sudo firewall-cmd --permanent
   --add-port=8554/tcp && sudo firewall-cmd --reload`). mDNS (`_rtsp._tcp`)
   needs Avahi and a non-loopback `SNOOPY_RTSP_ADDR`. Publishing is refused.
-- **Failures:** if ffmpeg, an encoder or the port is unavailable, Snoopy
-  logs why and keeps recording. A crashed encoder restarts with backoff.
+- **Failures:** never stop the recording. Without ffmpeg or a usable
+  encoder Snoopy logs why and leaves RTSP off. If ffmpeg does not answer in
+  time (a busy login) or the port is taken, it logs once and retries in the
+  background, after 5 s and then at growing intervals up to 5 minutes; the
+  mDNS records are updated when the stream starts. A crashed encoder restarts
+  with backoff.
+- **Stale picture:** the stream repeats the last frame, so it looks healthy
+  even if no new one arrives. Snoopy logs `WARNING: live view is stale` when
+  no frame was decoded for a minute (or five `-image-interval`s, if longer)
+  while the recording grows and the session is unlocked, and again when
+  frames resume.
 
 ## Supervised desktops: snoopy-attest
 

@@ -14,7 +14,11 @@ duplicate README content here.
 | Path | What lives there |
 | --- | --- |
 | `server/` | Go module root (`go.mod`, `main.go`, tests, `.golangci.yml`, all units and example configs); one module, three binaries |
-| `server/main.go` | `realMain`/`run`, Avahi advertisement (pure `advertisedServices`, `txtRecords`; one entry group), ffmpeg frame extraction (publishes each frame to a `frameHub`), image cache, HTTP handlers (`newHTTPHandler`) |
+| `server/main.go` | `realMain`/`run`, Avahi advertisement (pure `advertisedServices`, `txtRecords`; one entry group), capture loop (publishes the follower's newest frame to the page and a `frameHub`), image cache, HTTP handlers (`newHTTPHandler`) |
+| `server/follow.go` | `frameFollower`: one ffmpeg per segment decodes the growing recording for the live view; reopens a replaced file |
+| `server/mp4tail.go` | `tailRecording`/`tailMP4`: feeds a growing recording to that ffmpeg's pipe, with MP4 fragments put index first |
+| `server/stale.go` | `staleMonitor`: warns when the recording grows but the live picture does not change |
+| `server/rtspstart.go`, `server/advertise.go` | `rtspStarter` (RTSP start with retries in the background), `advertiser` (updates the mDNS records when RTSP starts late) |
 | `server/rtsp.go` | Optional RTSP stream: `rtspConfig`, `frameHub`, encoder selection (`parseEncoders`, `encoderCandidates`), `ffmpegArgs`, access-unit splitters, supervised encoder (`rtspStreamer.supervise`), gortsplib server handler |
 | `server/config.go` | Flags and their `SNOOPY_*` env defaults (`envDefaults`, incl. `bool`), managed mode (`loadManagedFile`, pure `resolveConfig`) |
 | `server/record.go` | Screencast loop (`recordLoop`, `rotate`, `screencaster`), restart/backoff and stall detection |
@@ -174,9 +178,26 @@ CI mirrors these commands; keep them passing locally before pushing.
 - **Loopback by default**: `-addr` defaults to `127.0.0.1`. `shouldAdvertise`
   skips the Avahi advertisement for loopback binds (`127.0.0.0/8`, `::1`,
   `localhost`); exposing on the LAN is `SNOOPY_ADDR=0.0.0.0` in a conf file.
+- **Live view** (`server/follow.go`): the recording is WebM or MP4 depending
+  on GNOME's pipeline, so test both. GNOME may delete a segment and create it
+  again under the same name: identity is `os.SameFile`, never the path. Its
+  MP4 (GStreamer `first-moov-then-finalise`) has each fragment's index
+  *after* the data, and size 0 in the header of the `mdat` being written.
+  ffmpeg cannot follow that, neither through a pipe (it needs to seek back)
+  nor from the path with `-follow 1` (it takes size 0 as "to the end"), so
+  `tailMP4` passes on complete boxes only and moves each index first; the
+  layout and sources are described in `mp4tail.go`. Tests build that layout
+  from ffmpeg's output, and use the real muxer where GStreamer is installed.
+- **Stale picture** (`server/stale.go`): `staleMonitor` logs once per spell
+  and once on recovery; clock, stat, frame and lock state are injected. The
+  lock state comes from the record loop (`loopConfig.onLocked`).
 - **RTSP stream** (`server/rtsp.go`, off unless `-rtsp`): optional, and it
-  must never take recording down: a missing ffmpeg/encoder or a busy port is
-  logged and `run` carries on. One `ffmpeg` child (image2pipe JPEG in,
+  must never take recording down or hold it up. `rtspStarter` starts it in
+  the background: an `rtspPermanentError` (no ffmpeg, no encoder) is logged
+  and leaves it off, anything else (probe timeout, busy port) is retried with
+  backoff and logged once. `run` waits `rtspStartGrace` for the first attempt
+  so that normally one mDNS registration covers everything; a later start
+  goes through `advertiser.RTSPStarted`. Invalid settings still exit 2. One `ffmpeg` child (image2pipe JPEG in,
   `m4v`/`h264` elementary stream out) is supervised with backoff and killed
   through the deferred `Close`; snoopy splits its output at start codes and
   packetises it with gortsplib onto its own `ServerStream` (kept across
