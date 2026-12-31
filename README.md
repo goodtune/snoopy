@@ -462,6 +462,7 @@ server/     Go server (module root: go.mod, main.go, snoopy.service),
             the attestor (cmd/snoopy-attest, internal/attest), the hub
             (cmd/snoopy-hub, internal/hub) and the camera
             (cmd/snoopy-camera, internal/camera)
+systemtest/ System tests of a running snoopy-camera (own Go module)
 docs/       attestation.md (snoopy-attest design and runbook), hub.md and
             camera.md (snoopy-hub and snoopy-camera guides), all packaged
 mobile/     Flutter app (android, ios, macos)
@@ -481,6 +482,9 @@ go run .                       # needs a GNOME session; binds 127.0.0.1
 golangci-lint run              # config in server/.golangci.yml
 ```
 
+**System tests** of `snoopy-camera` with an independent ONVIF client, here or
+against a real desktop: see [`systemtest/README.md`](systemtest/README.md).
+
 **Mobile** (Flutter 3.47.9 or newer; see [`mobile/README.md`](mobile/README.md) for
 release builds, signing and permissions):
 
@@ -494,8 +498,8 @@ flutter run
 **Packages** locally: `goreleaser release --snapshot --clean --skip=publish`
 from the repository root writes the tarballs, rpm and deb to `dist/`.
 
-CI (`.github/workflows/`) runs gofmt, vet, tests, golangci-lint, govulncheck
-and a GoReleaser snapshot for server changes, and format, analyze, tests and
+CI (`.github/workflows/`) runs gofmt, vet, tests, golangci-lint, govulncheck,
+the system tests and a GoReleaser snapshot for server changes, and format, analyze, tests and
 an Android debug build for mobile changes. Dependencies are kept current by
 Renovate (`renovate.json`).
 

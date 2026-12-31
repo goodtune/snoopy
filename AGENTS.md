@@ -49,6 +49,7 @@ duplicate README content here.
 | `server/internal/digest` | HTTP Digest shared by snoopy-camera (server) and snoopy-hub (`Transport`, client) |
 | `server/snoopy-camera.service` | systemd **system** unit (`DynamicUser=yes`), installed to `/usr/lib/systemd/system/`, never enabled by the package; needs `/etc/snoopy/camera.conf` |
 | `server/camera.conf.example` | Commented `SNOOPY_CAMERA_*` settings; packaged to `/usr/share/doc/snoopy/` and at the tarball root; every flag must appear in it (tested) |
+| `systemtest/` | System tests of a running `snoopy-camera` (build tag `system`), a Go module of its own; `run-local.sh` starts the camera on loopback and runs them |
 | `docs/camera.md` | Camera guide (adopting in UniFi Protect, settings, firewall, security, troubleshooting); packaged to `/usr/share/doc/snoopy/` |
 | `docs/hub.md` | Hub guide (deployment, configuration table, TLS, firewall, security, API); packaged to `/usr/share/doc/snoopy/` |
 | `docs/attestation.md` | Attestor threat model, checks, states, **normative heartbeat protocol**, runbook; packaged to `/usr/share/doc/snoopy/` |
@@ -78,6 +79,13 @@ go run ./cmd/snoopy-camera -version
 Running the server for real needs a GNOME Shell session on the D-Bus session
 bus; tests must not depend on one. Use `-addr 127.0.0.1` when trying it out.
 `snoopy-attest check` needs root on a real desktop; tests never do.
+
+System tests (run from `systemtest/`; need ffmpeg, not a desktop):
+
+```bash
+go vet -tags system ./...
+./run-local.sh
+```
 
 Mobile (run from `mobile/`):
 
@@ -248,6 +256,11 @@ CI mirrors these commands; keep them passing locally before pushing.
   screen to show it shows a slate saying why, never a stale picture. Test the
   `director` with fake sessions and the ONVIF services through `httptest`;
   the test with a real ffmpeg skips without it.
+- **System tests** (`systemtest/`) live in their own module, so that the
+  client library stays out of `server/go.mod`. They talk to the camera with
+  an independent ONVIF library, never with our own code or hand-written SOAP,
+  and skip unless the environment names a camera. Never commit a real host
+  name, address, user name or password.
 - **Version**: injected at link time (`-X main.version=...`, plus `commit`
   and `date`); `snoopy -version` prints it and the same value is advertised
   in the mDNS TXT record `ver=`. Clients must treat `ver` as informational
