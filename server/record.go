@@ -129,6 +129,9 @@ type loopConfig struct {
 	// events delivers lock/unlock/resume/screencast-error events; nil means
 	// none (stall detection and the segment timer still apply).
 	events sessionEvents
+	// onLocked is told whether the session is locked, at the start and on
+	// every change; nil means nobody asks.
+	onLocked func(bool)
 	// stat inspects the segment file; nil means os.Stat.
 	stat func(string) (os.FileInfo, error)
 	// lockdownRetry is the wait between attempts while saving to disk is
@@ -192,7 +195,7 @@ func recordLoop(ctx context.Context, cfg loopConfig, a, b screencaster) error {
 	var events <-chan sessionEvent
 	if cfg.events != nil {
 		events = cfg.events.Events()
-		r.locked = cfg.events.Locked()
+		r.setLocked(cfg.events.Locked())
 	}
 
 	if r.locked {
@@ -313,9 +316,9 @@ func recordLoop(ctx context.Context, cfg loopConfig, a, b screencaster) error {
 				if !r.locked {
 					log.Printf("Session locked: GNOME Shell stops screencasts until unlock")
 				}
-				r.locked = true
+				r.setLocked(true)
 			case evUnlocked:
-				r.locked = false
+				r.setLocked(false)
 				if err := restart("session unlocked"); err != nil {
 					return err
 				}
@@ -375,6 +378,13 @@ func recordLoop(ctx context.Context, cfg loopConfig, a, b screencaster) error {
 			r.rotated(next, file)
 			segmentTimer.Reset(cfg.segment)
 		}
+	}
+}
+
+func (r *recorder) setLocked(locked bool) {
+	r.locked = locked
+	if r.cfg.onLocked != nil {
+		r.cfg.onLocked(locked)
 	}
 }
 

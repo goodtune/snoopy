@@ -578,9 +578,9 @@ type rtspStreamer struct {
 func startRTSPFromCache(ctx context.Context, cfg rtspConfig, hub *frameHub, cache *ImageCache) (*rtspStreamer, error) {
 	placeholder, err := os.ReadFile(cache.waitingImg)
 	if err != nil {
-		return nil, fmt.Errorf("read placeholder: %w", err)
+		return nil, rtspPermanentError{fmt.Errorf("read placeholder: %w", err)}
 	}
-	s, err := startRTSP(ctx, cfg, hub, placeholder)
+	s, err := startRTSP(ctx, cfg, hub, placeholder, listEncoders)
 	if err != nil {
 		return nil, err
 	}
@@ -600,23 +600,33 @@ func startRTSPFromCache(ctx context.Context, cfg rtspConfig, hub *frameHub, cach
 
 // startRTSP probes ffmpeg, starts the RTSP server and the encoder
 // supervisor. placeholder is streamed until hub delivers the first frame.
-// The caller must Close the result.
-func startRTSP(ctx context.Context, cfg rtspConfig, hub *frameHub, placeholder []byte) (*rtspStreamer, error) {
+// The caller must Close the result. A missing ffmpeg or encoder is an
+// rtspPermanentError; a failed probe or bind may succeed later.
+func startRTSP(ctx context.Context, cfg rtspConfig, hub *frameHub, placeholder []byte, probe func(ctx context.Context, ffmpeg string) (string, error)) (*rtspStreamer, error) {
 	ffmpeg, err := exec.LookPath("ffmpeg")
 	if err != nil {
-		return nil, errors.New("ffmpeg not found in PATH")
+		return nil, rtspPermanentError{errors.New("ffmpeg not found in PATH")}
 	}
-	probeCtx, cancelProbe := context.WithTimeout(ctx, 15*time.Second)
-	out, err := exec.CommandContext(probeCtx, ffmpeg, "-hide_banner", "-encoders").Output()
-	cancelProbe()
+	out, err := probe(ctx, ffmpeg)
 	if err != nil {
 		return nil, fmt.Errorf("list ffmpeg encoders: %w", err)
 	}
-	cands, err := encoderCandidates(cfg.codec, parseEncoders(string(out)))
+	cands, err := encoderCandidates(cfg.codec, parseEncoders(out))
 	if err != nil {
-		return nil, err
+		return nil, rtspPermanentError{err}
 	}
 	return newRTSPStreamer(ctx, cfg, ffmpeg, cands, hub, placeholder)
+}
+
+// listEncoders returns the output of `ffmpeg -encoders`.
+func listEncoders(ctx context.Context, ffmpeg string) (string, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, rtspProbeTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(probeCtx, ffmpeg, "-hide_banner", "-encoders").Output() //nolint:gosec // ffmpeg from PATH
+	if err != nil && probeCtx.Err() != nil && ctx.Err() == nil {
+		return "", fmt.Errorf("no answer within %s: %w", rtspProbeTimeout, err)
+	}
+	return string(out), err
 }
 
 func newRTSPStreamer(ctx context.Context, cfg rtspConfig, ffmpeg string, cands []encoderChoice, hub *frameHub, placeholder []byte) (*rtspStreamer, error) {
