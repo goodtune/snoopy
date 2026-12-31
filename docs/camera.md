@@ -114,10 +114,15 @@ password, can then stay on the desktop itself (`SNOOPY_ADDR=127.0.0.1`).
 ## Adopt it in UniFi Protect
 
 1. In Protect, turn on the discovery of third-party cameras.
-2. If the computer is on the same network as Protect it is offered as
-   *Snoopy* followed by its name. On another network, add it by address,
-   with the ONVIF port: `192.0.2.20:8000`.
+2. If the computer is on the same network as Protect it is offered
+   for adoption. On another network, add it by address, with the ONVIF port:
+   `192.0.2.20:8000`.
 3. Sign in with the user name and password from `camera.conf`.
+
+The model is *Snoopy* on every computer, and the firmware version is
+snoopy-camera's: the release, such as `0.6.0`, or `dev-` and the git revision
+for a build from a checkout. `SNOOPY_CAMERA_NAME` is the camera's name, not its
+model.
 
 Protect reads the camera's size, frame rate and ability to report motion when
 it adopts it. After changing `SNOOPY_CAMERA_SIZE` or `SNOOPY_CAMERA_FPS`,

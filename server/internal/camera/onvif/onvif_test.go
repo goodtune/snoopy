@@ -148,8 +148,19 @@ func TestDescription(t *testing.T) {
 		return body.at(name + "Response")
 	}
 	info := call(nsDevice, "GetDeviceInformation", "")
-	if info.text("Model") != "Desk & 1" || info.text("SerialNumber") != "8a7b6c5d0000" {
-		t.Errorf("device information: %+v", info)
+	for field, want := range map[string]string{
+		"Manufacturer": "Snoopy", "Model": "Snoopy", "FirmwareVersion": "1.2.3",
+		"SerialNumber": "8a7b6c5d0000", "HardwareId": "snoopy-camera",
+	} {
+		if got := info.text(field); got != want {
+			t.Errorf("device information: %s is %q, want %q", field, got, want)
+		}
+	}
+	if h := call(nsDevice, "GetHostname", "").text("HostnameInformation", "Name"); h != "Desk---1" {
+		t.Errorf("host name %q", h)
+	}
+	if _, _, raw := post(t, s.URL+devicePath, signedIn(), op(nsDevice, "GetScopes", "")); !strings.Contains(raw, "onvif://www.onvif.org/name/Desk%20&amp;%201<") {
+		t.Errorf("the name is not in the scopes: %s", raw)
 	}
 	if ps := call(nsMedia, "GetProfiles", "").Nodes; len(ps) != 2 ||
 		ps[0].text("VideoEncoderConfiguration", "Resolution", "Width") != "1920" || ps[0].attr("token") != "main" {

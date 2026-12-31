@@ -233,7 +233,9 @@ CI mirrors these commands; keep them passing locally before pushing.
 - **Version**: injected at link time (`-X main.version=...`, plus `commit`
   and `date`); `snoopy -version` prints it and the same value is advertised
   in the mDNS TXT record `ver=`. Clients must treat `ver` as informational
-  and not compare it to a fixed value.
+  and not compare it to a fixed value. A `snoopy-camera` built from a checkout
+  without it says `dev-<revision>[-dirty]` (pure `versionFrom`); ONVIF reports
+  the same value as `FirmwareVersion`, with the fixed model `Snoopy`.
 - **Attestor (`snoopy-attest`)**: the checks are pure functions over
   injectable `procfs.FS`, a logind `SessionSource` and a clock
   (`attest.Checker`); test them with fake `/proc` trees from

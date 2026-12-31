@@ -28,6 +28,10 @@ const (
 	snapshotPath = "/onvif/snapshot.jpg"
 )
 
+// model is the same on every computer: the camera's name is in its scopes and
+// host name instead.
+const model = "Snoopy"
+
 // Device is the camera. Set the exported fields, then call Init.
 type Device struct {
 	Name, Version  string
@@ -278,7 +282,7 @@ func (d *Device) device(c *call, op string) (string, error) {
 	case "GetCapabilities":
 		return d.capabilities(c), nil
 	case "GetDeviceInformation":
-		return "<tds:GetDeviceInformationResponse>" + elem("tds:Manufacturer", "Snoopy") + elem("tds:Model", d.Name) +
+		return "<tds:GetDeviceInformationResponse>" + elem("tds:Manufacturer", "Snoopy") + elem("tds:Model", model) +
 			elem("tds:FirmwareVersion", d.Version) + elem("tds:SerialNumber", d.serial()) + elem("tds:HardwareId", "snoopy-camera") +
 			"</tds:GetDeviceInformationResponse>", nil
 	case "GetHostname":

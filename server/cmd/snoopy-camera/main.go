@@ -31,15 +31,34 @@ var (
 )
 
 func buildVersion() string {
-	if version != "dev" {
-		return version
+	bi, _ := debug.ReadBuildInfo()
+	return versionFrom(version, bi)
+}
+
+// versionFrom returns the version stamped at link time, or "dev-" and the
+// revision for a build from a git checkout, or the module version recorded by
+// `go install`, or "dev". The revision comes before the module version because
+// go build also makes up a module version for a checkout. bi may be nil.
+func versionFrom(stamped string, bi *debug.BuildInfo) string {
+	if stamped != "dev" || bi == nil {
+		return stamped
 	}
-	if bi, ok := debug.ReadBuildInfo(); ok {
-		if v := bi.Main.Version; v != "" && v != "(devel)" {
-			return strings.TrimPrefix(v, "v")
+	var rev, dirty string
+	for _, s := range bi.Settings {
+		switch {
+		case s.Key == "vcs.revision":
+			rev = s.Value[:min(12, len(s.Value))]
+		case s.Key == "vcs.modified" && s.Value == "true":
+			dirty = "-dirty"
 		}
 	}
-	return version
+	if rev != "" {
+		return "dev-" + rev + dirty
+	}
+	if v := bi.Main.Version; v != "" && v != "(devel)" {
+		return strings.TrimPrefix(v, "v")
+	}
+	return stamped
 }
 
 func main() {
