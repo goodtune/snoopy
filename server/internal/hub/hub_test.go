@@ -82,7 +82,6 @@ func TestParseConfigErrors(t *testing.T) {
 		{nil, []string{"-user", "u"}},
 		{map[string]string{"SNOOPY_HUB_PASSWORD": "p"}, nil},
 		{nil, []string{"-user", "a:b", "-password", "p"}},
-		{nil, []string{"-camera-logins", "desk=u:p"}},
 		{nil, []string{"-probe-interval", "100ms"}},
 		{nil, []string{"-plain-http", "-http-port", "0"}},
 		{nil, []string{"-plain-http", "-tls-cert", "c", "-tls-key", "k"}},

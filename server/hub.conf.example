@@ -59,9 +59,8 @@
 # Sign-ins for desktops that run snoopy-camera (see camera.md): it asks for
 # the user name and password in the desktop's camera.conf. Comma-separated
 # name=user:password; name is the desktop's name in the hub or its host name,
-# and * is for all others. A password here must not contain a comma. The hub
-# needs its own user name and password for this, or a loopback address behind
-# a proxy that asks for a sign-in. Keep this file mode 0600.
+# and * is for all others. A password here must not contain a comma. Keep this
+# file mode 0600.
 #SNOOPY_HUB_CAMERA_LOGINS=desk=viewer:change-me,laptop=viewer:change-me-too
 
 # How often each desktop is health-checked.

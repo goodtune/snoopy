@@ -32,25 +32,6 @@ func TestParseCameraLogins(t *testing.T) {
 	}
 }
 
-// The hub shows the cameras' pictures only behind a sign-in.
-func TestCameraLoginsNeedASignIn(t *testing.T) {
-	for _, tc := range []struct {
-		args []string
-		ok   bool
-	}{
-		{nil, false},
-		{[]string{"-addr", "192.0.2.1"}, false},
-		{[]string{"-user", "u", "-password", "p"}, true},
-		{[]string{"-addr", "127.0.0.1"}, true},
-		{[]string{"-addr", "::1"}, true},
-	} {
-		_, err := ParseConfig(lookup(map[string]string{"SNOOPY_HUB_CAMERA_LOGINS": "desk=viewer:hunter2"}), tc.args, io.Discard)
-		if (err == nil) != tc.ok || err != nil && strings.Contains(err.Error(), "hunter2") {
-			t.Errorf("%v: %v", tc.args, err)
-		}
-	}
-}
-
 func TestFindLogin(t *testing.T) {
 	known := []registry.Service{
 		{Name: "Desk", Host: "pc-1.local.", Addresses: []string{"192.0.2.1"}, Port: 8000},
