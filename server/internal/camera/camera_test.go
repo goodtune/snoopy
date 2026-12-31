@@ -210,8 +210,9 @@ func TestDirectorShowsOnlyTheUserOnTheScreen(t *testing.T) {
 		}
 		return d.msg
 	}
-	send(1000, screenshot(t, 640, 360, image.Rectangle{}))
-	send(1001, screenshot(t, 640, 360, image.Rectangle{}))
+	blank := screenshot(t, 640, 360, image.Rectangle{})
+	send(1000, blank)
+	send(1001, blank)
 
 	alice := &logind.Session{UID: 1000, Class: "user", Active: true}
 	for _, tt := range []struct {
@@ -223,12 +224,19 @@ func TestDirectorShowsOnlyTheUserOnTheScreen(t *testing.T) {
 		{"no session", nil, nil, msgNobody},
 		{"login screen", &logind.Session{UID: 42, Class: "greeter"}, nil, msgNobody},
 		{"no logind", nil, errors.New("gone"), msgUnknown},
+		{"user, before their recorder sends", alice, nil, msgWaiting},
 		{"user", alice, nil, ""},
 		{"locked", &logind.Session{UID: 1000, Class: "user", LockedHint: true}, nil, msgLocked},
-		{"user without a recorder", &logind.Session{UID: 1002, Class: "user"}, nil, msgNoPicture},
-		{"user again", alice, nil, ""},
+		{"unlocked, only an old picture", alice, nil, msgWaiting},
+		{"unlocked", alice, nil, ""},
+		{"user without a recorder", &logind.Session{UID: 1002, Class: "user"}, nil, msgWaiting},
+		{"user again", alice, nil, msgWaiting},
+		{"user again, with a picture", alice, nil, ""},
 	} {
 		who.set(tt.s, tt.err)
+		if tt.want == "" {
+			send(1000, blank)
+		}
 		if got := step(); got != tt.want {
 			t.Errorf("%s: shows %q, want %q", tt.name, got, tt.want)
 		}
@@ -268,6 +276,12 @@ func TestDirectorShowsOnlyTheUserOnTheScreen(t *testing.T) {
 	now = now.Add(4 * time.Minute)
 	if got := step(); got != msgNoPicture {
 		t.Errorf("after the pictures stopped: %q", got)
+	}
+	who.set(&logind.Session{UID: 1002, Class: "user"}, nil)
+	step()
+	now = now.Add(settle)
+	if got := step(); got != msgNoPicture {
+		t.Errorf("a recorder that never came: %q", got)
 	}
 }
 

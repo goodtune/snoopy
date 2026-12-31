@@ -27,8 +27,14 @@ const (
 	msgLocked    = "Locked"
 	msgNobody    = "Nobody is logged in"
 	msgNoPicture = "Snoopy isn't recording"
+	msgWaiting   = "Waiting for the screen"
 	msgUnknown   = "Can't tell who is logged in"
 )
+
+// settle is how long a recorder may take to send its first picture after
+// someone logs in or unlocks the screen: recording starts again then, and
+// GNOME writes a still screen to disk in batches.
+const settle = time.Minute
 
 // sessions finds the session on the screen (logind; faked in tests).
 type sessions interface {
@@ -49,6 +55,7 @@ type director struct {
 	base     *image.YCbCr // the screen or slate, without the stamp
 	msg      string       // the slate shown, "" for the screen
 	uid      uint32
+	since    time.Time // when uid's unlocked session came to the screen
 	seq      uint64
 	stamped  string
 	reported bool
@@ -73,17 +80,27 @@ func (d *director) decide(now time.Time) (picture, uint32, string) {
 	s, err := d.sessions.ActiveSession("seat0")
 	switch {
 	case err != nil:
+		d.since = time.Time{}
 		return picture{}, 0, msgUnknown
 	case s == nil || s.Class != "user" && s.Class != "user-early" && s.Class != "user-light" && s.Class != "user-incomplete":
+		d.since = time.Time{}
 		return picture{}, 0, msgNobody
 	case s.LockedHint:
+		d.since = time.Time{}
 		return picture{}, s.UID, msgLocked
 	}
-	p, ok := d.src.newest(s.UID)
-	if !ok || now.Sub(p.at) > d.cfg.StaleAfter {
-		return picture{}, s.UID, msgNoPicture
+	if d.since.IsZero() || s.UID != d.uid {
+		d.since = now
 	}
-	return p, s.UID, ""
+	// A picture from before the screen was locked is not what is on it now.
+	p, ok := d.src.newest(s.UID)
+	switch fresh := ok && !p.at.Before(d.since); {
+	case fresh && now.Sub(p.at) <= d.cfg.StaleAfter:
+		return p, s.UID, ""
+	case !fresh && now.Sub(d.since) < settle:
+		return picture{}, s.UID, msgWaiting
+	}
+	return picture{}, s.UID, msgNoPicture
 }
 
 // step updates the picture and the motion state. It is called about twice a

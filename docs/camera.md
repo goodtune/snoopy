@@ -28,6 +28,7 @@ picture says why there is nothing to see:
 | --- | --- |
 | *Nobody is logged in* | The login screen, or a text console |
 | *Locked* | The session on the screen is locked |
+| *Waiting for the screen* | Someone has just logged in or unlocked the screen and their recorder has not sent a picture yet |
 | *Snoopy isn't recording* | Someone is using the computer but their recorder is not running, or has sent no picture for three minutes (`SNOOPY_CAMERA_STALE_AFTER`) |
 | *Can't tell who is logged in* | systemd-logind did not answer |
 
