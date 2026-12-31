@@ -1,0 +1,109 @@
+// Package frames carries captured screen pictures from the recorder (a user
+// service) to snoopy-camera (a system service) over a local Unix socket.
+//
+// The protocol is one way: each message is the 4 bytes "SNPF", a big-endian
+// uint32 length and that many bytes of JPEG. The receiver learns who is
+// sending from the socket's peer credentials, never from the messages.
+package frames
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"time"
+)
+
+// DefaultSocket is where snoopy-camera listens.
+const DefaultSocket = "/run/snoopy-camera/frames.sock"
+
+// MaxBytes bounds one picture.
+const MaxBytes = 32 << 20
+
+const magic = "SNPF"
+
+// Write sends one picture.
+func Write(w io.Writer, jpeg []byte) error {
+	if len(jpeg) == 0 || len(jpeg) > MaxBytes {
+		return fmt.Errorf("picture of %d bytes", len(jpeg))
+	}
+	msg := make([]byte, 8, 8+len(jpeg))
+	copy(msg, magic)
+	binary.BigEndian.PutUint32(msg[4:], uint32(len(jpeg))) //nolint:gosec // at most MaxBytes
+	_, err := w.Write(append(msg, jpeg...))
+	return err
+}
+
+// Read returns the next picture.
+func Read(r io.Reader) ([]byte, error) {
+	var h [8]byte
+	if _, err := io.ReadFull(r, h[:]); err != nil {
+		return nil, err
+	}
+	if string(h[:4]) != magic {
+		return nil, errors.New("not a picture message")
+	}
+	n := binary.BigEndian.Uint32(h[4:])
+	if n == 0 || n > MaxBytes {
+		return nil, fmt.Errorf("picture of %d bytes", n)
+	}
+	b := make([]byte, n)
+	if _, err := io.ReadFull(r, b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// Sender sends the recorder's newest picture to snoopy-camera whenever it
+// is running. It never affects recording: without the service it only tries
+// to connect every Retry.
+type Sender struct {
+	Socket string
+	// Latest returns the newest picture and a number that changes with it.
+	Latest func() ([]byte, uint64)
+	Every  time.Duration // how often Latest is checked
+	Retry  time.Duration // wait before connecting again
+	Logf   func(string, ...any)
+}
+
+// Run sends until ctx is done.
+func (s Sender) Run(ctx context.Context) {
+	for {
+		conn, err := net.DialTimeout("unix", s.Socket, 5*time.Second)
+		if err == nil {
+			s.Logf("Sending pictures to snoopy-camera")
+			err = s.send(ctx, conn)
+			_ = conn.Close()
+			if ctx.Err() == nil {
+				s.Logf("snoopy-camera connection closed: %v", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(s.Retry):
+		}
+	}
+}
+
+func (s Sender) send(ctx context.Context, conn net.Conn) error {
+	t := time.NewTicker(s.Every)
+	defer t.Stop()
+	var last uint64
+	for {
+		if b, seq := s.Latest(); b != nil && seq != last {
+			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := Write(conn, b); err != nil {
+				return err
+			}
+			last = seq
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
+}

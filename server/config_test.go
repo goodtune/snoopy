@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"flag"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -236,6 +237,16 @@ func TestParseManagedSwitchTable(t *testing.T) {
 	for _, v := range invalid {
 		if _, err := parseManagedSwitch(v); err == nil {
 			t.Errorf("parseManagedSwitch(%q): want error", v)
+		}
+	}
+}
+
+func TestCameraSocket(t *testing.T) {
+	for in, want := range map[string]string{"": "/run/snoopy-camera/frames.sock", "none": "", "/tmp/s": "/tmp/s"} {
+		lookup := func(k string) (string, bool) { return in, k == "SNOOPY_CAMERA_SOCKET" }
+		res, err := resolveConfig(managedFile{}, lookup, nil, io.Discard)
+		if err != nil || res.opts.cameraSocket != want {
+			t.Errorf("%q: %q, %v; want %q", in, res.opts.cameraSocket, err, want)
 		}
 	}
 }

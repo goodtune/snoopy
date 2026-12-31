@@ -30,6 +30,8 @@ import (
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/basicfont"
 	"golang.org/x/image/math/fixed"
+
+	"snoopy/internal/camera/frames"
 )
 
 const (
@@ -534,6 +536,7 @@ type options struct {
 	healthCheck    time.Duration
 	stallTimeout   time.Duration
 	rtsp           rtspConfig
+	cameraSocket   string // snoopy-camera's socket, "" to send nothing
 }
 
 func run(o options) error {
@@ -591,7 +594,7 @@ func run(o options) error {
 		log.Printf("Warning: ffmpeg not found in PATH - web streaming will show static waiting image")
 		log.Printf("Install ffmpeg to enable live screen streaming feature")
 	} else {
-		go startScreenCaptureLoop(ctx, imageCache, broadcaster, hub, o.imageInterval, o.outDir)
+		go startScreenCaptureLoop(ctx, imageCache, broadcaster, hub, o.imageInterval, o.outDir, o.cameraSocket)
 	}
 
 	// Optional RTSP broadcast of the same frames. It never stops recording:
@@ -673,12 +676,18 @@ func run(o options) error {
 	return nil
 }
 
-func startScreenCaptureLoop(ctx context.Context, cache *ImageCache, broadcaster *SSEBroadcaster, hub *frameHub, interval time.Duration, videoDir string) {
+func startScreenCaptureLoop(ctx context.Context, cache *ImageCache, broadcaster *SSEBroadcaster, hub *frameHub, interval time.Duration, videoDir, cameraSocket string) {
 	follower := &frameFollower{
 		dir: videoDir, ffmpeg: "ffmpeg", every: time.Second, poll: time.Second,
 		logf: log.Printf, newest: findMostRecentVideo,
 	}
 	go follower.Run(ctx)
+	if cameraSocket != "" {
+		go frames.Sender{
+			Socket: cameraSocket, Latest: follower.Latest,
+			Every: 500 * time.Millisecond, Retry: 5 * time.Second, Logf: log.Printf,
+		}.Run(ctx)
+	}
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()

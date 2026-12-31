@@ -20,6 +20,9 @@ It has two parts:
 - **Hub** (`snoopy-hub`, optional): a web app on the usual HTTPS port that
   lists every Snoopy desktop on the network and shows their screens, one at a
   time or several together ([snoopy-hub](#web-index-of-all-screens-snoopy-hub)).
+- **Camera** (`snoopy-camera`, optional): presents the screen as an ONVIF
+  network camera, so that a video recorder such as UniFi Protect can show and
+  record it ([snoopy-camera](#the-screen-as-a-security-camera-snoopy-camera)).
 
 Typical uses: activity logs, monitoring a kiosk or unattended machine, or
 capturing long-running screen activity without manual effort.
@@ -82,10 +85,13 @@ The packages install `/usr/bin/snoopy`, the user unit
 `/usr/share/doc/snoopy/snoopy.conf.example`, and recommend `ffmpeg`. They
 also install the optional [snoopy-attest](#supervised-desktops-snoopy-attest)
 attestor (`/usr/bin/snoopy-attest`, its system unit, `attest.conf.example`
-and `attestation.md` under `/usr/share/doc/snoopy/`) and the optional
+and `attestation.md` under `/usr/share/doc/snoopy/`), the optional
 [snoopy-hub](#web-index-of-all-screens-snoopy-hub) (`/usr/bin/snoopy-hub`,
 `/usr/lib/systemd/system/snoopy-hub.service`, `hub.conf.example` and
-`hub.md` under `/usr/share/doc/snoopy/`). They do
+`hub.md` under `/usr/share/doc/snoopy/`) and the optional
+[snoopy-camera](#the-screen-as-a-security-camera-snoopy-camera)
+(`/usr/bin/snoopy-camera`, its system unit, `camera.conf.example` and
+`camera.md`). They do
 **not** enable any of these services; that is the administrator's or user's choice. The
 unit is `WantedBy=` and `PartOf=graphical-session.target`, so once enabled it
 starts and stops with your GNOME session (not on SSH or TTY logins).
@@ -216,6 +222,7 @@ service reads optional files `/etc/snoopy/snoopy.conf` (all users), then
 | `-rtsp-user` | `SNOOPY_RTSP_USER` | | RTSP user name; set together with the password to require authentication |
 | `-rtsp-password` | `SNOOPY_RTSP_PASSWORD` | | RTSP password; never logged or shown by `-help` (prefer the variable: command lines are visible to local users) |
 | `-rtsp-max-height` | `SNOOPY_RTSP_MAX_HEIGHT` | `1080` | Scale taller frames down to this height (aspect kept, even sizes); `0` keeps the source size |
+| `-camera-socket` | `SNOOPY_CAMERA_SOCKET` | `/run/snoopy-camera/frames.sock` | Local socket of [snoopy-camera](#the-screen-as-a-security-camera-snoopy-camera), which gets the pictures while it is running; `none` sends it nothing |
 | `-version` | | | Print version information and exit |
 
 Recorded segments are never deleted by Snoopy; prune `~/.cache/snoopy/video`
@@ -336,6 +343,26 @@ sudo systemctl enable --now snoopy-hub.service   # then open https://<host>/
 See [docs/hub.md](docs/hub.md) for configuration, TLS options, firewall
 ports, security notes and the hub's API.
 
+## The screen as a security camera: snoopy-camera
+
+`snoopy-camera` is an optional system service that presents a desktop's
+screen to a video recorder as an ONVIF network camera: H.264 over RTSP, with
+motion events when something changes on the screen. It is made for UniFi
+Protect and uses the parts of ONVIF Profile S that such recorders need. The
+camera is there from boot; when nobody is logged in, the session is locked or
+the recorder has stopped, the picture says so. It always requires a user name
+and password.
+
+```bash
+sudo install -m 0600 /usr/share/doc/snoopy/camera.conf.example /etc/snoopy/camera.conf
+sudoedit /etc/snoopy/camera.conf                    # set the user name and password
+sudo systemctl enable --now snoopy-camera.service
+```
+
+It does not need `-rtsp`, which is a separate stream for players such as VLC.
+See [docs/camera.md](docs/camera.md) for adopting it, the settings, firewall
+ports, security notes and troubleshooting.
+
 ## Web interface and API
 
 Open `http://<host>:8900/` in a browser for a live view that updates over SSE
@@ -397,10 +424,11 @@ Repository layout:
 
 ```
 server/     Go server (module root: go.mod, main.go, snoopy.service),
-            the attestor (cmd/snoopy-attest, internal/attest) and the hub
-            (cmd/snoopy-hub, internal/hub)
-docs/       attestation.md (snoopy-attest design and runbook) and hub.md
-            (snoopy-hub guide), both packaged
+            the attestor (cmd/snoopy-attest, internal/attest), the hub
+            (cmd/snoopy-hub, internal/hub) and the camera
+            (cmd/snoopy-camera, internal/camera)
+docs/       attestation.md (snoopy-attest design and runbook), hub.md and
+            camera.md (snoopy-hub and snoopy-camera guides), all packaged
 mobile/     Flutter app (android, ios, macos)
 scripts/    Package install/remove scripts used by GoReleaser
 assets/     Logo and shared images (Git LFS)
