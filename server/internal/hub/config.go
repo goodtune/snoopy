@@ -256,6 +256,11 @@ func (c Config) validate() error {
 	if (c.User == "") != (c.Password == "") {
 		errs = append(errs, "-user and -password must be set together")
 	}
+	// The cameras ask for a password; the hub must not hand their pictures to
+	// anyone without one. On loopback a proxy in front does the asking.
+	if ip := net.ParseIP(c.Addr); len(c.CameraLogins) > 0 && c.User == "" && (ip == nil || !ip.IsLoopback()) {
+		errs = append(errs, "-camera-logins needs -user and -password, or a loopback -addr behind a proxy that asks for a sign-in")
+	}
 	if strings.Contains(c.User, ":") {
 		errs = append(errs, "-user must not contain \":\"")
 	}

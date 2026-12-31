@@ -71,6 +71,9 @@ uses it. It advertises itself over mDNS (with Avahi running on the desktop).
   `SNOOPY_HUB_CAMERA_LOGINS=desk=viewer:secret,laptop=viewer:other-secret`,
   by the desktop's name in the hub or its host name. `*` stands for all
   others.
+- Give the hub a sign-in of its own (`SNOOPY_HUB_USER` and
+  `SNOOPY_HUB_PASSWORD`). With camera logins it does not start without one,
+  except on a loopback address, behind a proxy that asks for a sign-in.
 - Their firewall must let the hub reach 8000/tcp.
 - Leave the recorder's own web page on the desktop itself
   (`SNOOPY_ADDR=127.0.0.1`, the default), or each desktop is listed twice.
@@ -115,7 +118,7 @@ unset; invalid values exit with status 2.
 | `-user` | `SNOOPY_HUB_USER` | | HTTP Basic user name; with `-password`. Empty: no authentication (logged as a warning) |
 | `-password` | `SNOOPY_HUB_PASSWORD` | | HTTP Basic password; never logged or shown by `-help` (prefer the variable: command lines are visible to local users) |
 | `-static` | `SNOOPY_HUB_STATIC` | | Desktops to list without mDNS: `name=host[:port][;rtsp=PORT],...` (port 8900 by default; IPv6 in brackets) |
-| `-camera-logins` | `SNOOPY_HUB_CAMERA_LOGINS` | | Sign-ins for desktops that run snoopy-camera: `name=user:password,...` by name or host name, `*` for all others; never logged or shown by `-help` |
+| `-camera-logins` | `SNOOPY_HUB_CAMERA_LOGINS` | | Sign-ins for desktops that run snoopy-camera: `name=user:password,...` by name or host name, `*` for all others. Needs `-user` and `-password`, or a loopback `-addr`; never logged or shown by `-help` |
 | `-probe-interval` | `SNOOPY_HUB_PROBE_INTERVAL` | `15s` | Health-check interval per desktop (minimum `1s`) |
 | `-state-dir` | `SNOOPY_HUB_STATE_DIR` | `/var/lib/snoopy-hub` | Where the self-signed certificate, and the ACME account and certificate (`acme/`), are kept |
 | `-version` | | | Print version information and exit |
