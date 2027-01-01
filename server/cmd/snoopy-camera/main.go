@@ -13,7 +13,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -21,6 +20,7 @@ import (
 	"syscall"
 
 	"snoopy/internal/camera"
+	"snoopy/internal/telemetry"
 )
 
 // Build metadata, set at link time by GoReleaser via -X main.version=... etc.
@@ -79,15 +79,20 @@ func realMain(args []string, lookupEnv func(string) (string, bool), stdout, stde
 		return 0
 	}
 
-	logger := log.New(stderr, "", 0)
+	tel, stopTelemetry := telemetry.Setup(context.Background(), telemetry.Options{
+		Component: "camera", Version: buildVersion(),
+		Local: func(line string) { _, _ = fmt.Fprintln(stderr, line) },
+	})
+	defer stopTelemetry()
+	defer tel.CaptureStdLog()()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	logger.Printf("snoopy-camera %s starting", buildVersion())
-	if err := camera.Run(ctx, cfg, camera.Options{Version: buildVersion(), Logf: logger.Printf}); err != nil {
-		logger.Printf("snoopy-camera: %v", err)
+	tel.Log.Info(fmt.Sprintf("snoopy-camera %s starting", buildVersion()))
+	if err := camera.Run(ctx, cfg, camera.Options{Version: buildVersion(), Telemetry: tel}); err != nil {
+		tel.Log.Error(fmt.Sprintf("snoopy-camera: %v", err))
 		return 1
 	}
-	logger.Printf("snoopy-camera stopped")
+	tel.Log.Info("snoopy-camera stopped")
 	return 0
 }

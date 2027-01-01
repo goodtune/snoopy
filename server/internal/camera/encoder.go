@@ -53,7 +53,7 @@ type encoder struct {
 	w, h, fps int
 	picture   func() *image.YCbCr // called for every frame
 	publish   func(accessUnit)
-	logf      func(string, ...any)
+	in        *instruments
 	// minBackoff and maxBackoff bound the wait before a restart.
 	minBackoff, maxBackoff time.Duration
 }
@@ -64,12 +64,13 @@ func (e *encoder) run(ctx context.Context) {
 	idx, delay := 0, e.minBackoff
 	for {
 		name := e.names[idx]
-		e.logf("starting encoder %s at %dx%d, %d frames a second", name, e.w, e.h, e.fps)
+		e.in.log.Info(fmt.Sprintf("starting encoder %s at %dx%d, %d frames a second", name, e.w, e.h, e.fps))
 		n, err := e.once(ctx, name)
 		if ctx.Err() != nil {
 			return
 		}
-		e.logf("encoder %s stopped after %d frames: %v", name, n, err)
+		e.in.encoderRestarts.Add(ctx, 1)
+		e.in.log.Warn(fmt.Sprintf("encoder %s stopped after %d frames: %v", name, n, err))
 		if n > 0 {
 			delay = e.minBackoff
 		} else {

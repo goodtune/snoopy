@@ -48,8 +48,13 @@ func TestServices(t *testing.T) {
 // testRTSP is the camera's RTSP server with a stream, without an encoder.
 func testRTSP(t *testing.T) (port int) {
 	t.Helper()
+	return testRTSPWith(t, testInstruments(t))
+}
+
+func testRTSPWith(t *testing.T, in *instruments) (port int) {
+	t.Helper()
 	port = freePort(t)
-	s, err := startRTSP("127.0.0.1", port, "viewer", "hunter2", t.Logf)
+	s, err := startRTSP("127.0.0.1", port, "viewer", "hunter2", in)
 	if err != nil {
 		t.Fatal(err)
 	}

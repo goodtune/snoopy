@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"snoopy/internal/digest"
+	"snoopy/internal/telemetry"
 )
 
 const user, password = "viewer", "s3cret & <odd>"
@@ -25,7 +26,7 @@ func testDevice(t *testing.T) (*Device, *httptest.Server) {
 		Width: 1920, Height: 1080, FPS: 5, GOP: 10, BitrateKbps: 4000,
 		H264Profile: func() string { return "High" },
 		Snapshot:    func() ([]byte, error) { return []byte("jpeg"), nil },
-		Logf:        t.Logf,
+		Log:         telemetry.Logf(t.Logf),
 	}
 	d.Init()
 	s := httptest.NewServer(d)

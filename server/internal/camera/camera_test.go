@@ -198,10 +198,10 @@ func testConfig(t *testing.T) Config {
 }
 
 func TestDirectorShowsOnlyTheUserOnTheScreen(t *testing.T) {
-	src := newSource(t.Logf)
+	src := newSource(testInstruments(t))
 	who := &fakeSessions{}
 	var motionNow bool
-	d := newDirector(testConfig(t), src, who, func(b bool) { motionNow = b }, t.Logf)
+	d := newDirector(testConfig(t), src, who, func(b bool) { motionNow = b }, testInstruments(t))
 	now := time.Now()
 	send := func(uid uint32, b []byte) {
 		src.seq++
@@ -298,7 +298,7 @@ func TestTwoRecorders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := newSource(t.Logf)
+	src := newSource(testInstruments(t))
 	var uid atomic.Uint32 // of the next to connect
 	src.peerUID = func(*net.UnixConn) (uint32, error) { return uid.Load(), nil }
 	ctx, cancel := context.WithCancel(t.Context())
@@ -340,7 +340,7 @@ func TestTwoRecorders(t *testing.T) {
 	}
 
 	who := &fakeSessions{}
-	dir := newDirector(testConfig(t), src, who, func(bool) {}, t.Logf)
+	dir := newDirector(testConfig(t), src, who, func(bool) {}, testInstruments(t))
 	alice := &logind.Session{UID: 1000, Class: "user"}
 	bob := &logind.Session{UID: 1001, Class: "user"}
 	lockedBob := &logind.Session{UID: 1001, Class: "user", LockedHint: true}
@@ -402,7 +402,7 @@ func TestSplitter(t *testing.T) {
 }
 
 func TestSourceLimits(t *testing.T) {
-	s := newSource(t.Logf)
+	s := newSource(testInstruments(t))
 	for range maxPerUser {
 		if !s.enter(1) {
 			t.Fatal("refused too early")
@@ -459,7 +459,7 @@ func TestCamera(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, cfg, Options{Version: "test", Logf: t.Logf}, who) }()
+	go func() { done <- run(ctx, cfg, Options{Version: "test", Telemetry: testInstruments(t).Telemetry}, who) }()
 	shot := screenshot(t, 640, 360, image.Rect(0, 0, 640, 180))
 	saved := make(chan struct{}, 100)
 	go frames.Sender{
@@ -638,13 +638,13 @@ func TestDashboard(t *testing.T) {
 func TestVisitors(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "v.json")
 	now := time.Date(2027, 3, 5, 16, 0, 0, 0, time.UTC)
-	v := loadVisitors(p, t.Logf)
+	v := loadVisitors(p, telemetry.Logf(t.Logf))
 	for range 120 {
 		v.seen("alex", now)
 		now = now.Add(time.Second)
 	}
 	v.seen("sam", now)
-	v = loadVisitors(p, t.Logf) // a restart
+	v = loadVisitors(p, telemetry.Logf(t.Logf)) // a restart
 	v.seen("sam", now.Add(time.Minute))
 	v.seen("sam", now.Add(time.Hour))
 	if len(v.list) != 3 || v.list[0].User != "alex" || v.list[0].To.Sub(v.list[0].From) < time.Minute || v.list[1].To.Sub(v.list[1].From) != time.Minute {
@@ -653,11 +653,11 @@ func TestVisitors(t *testing.T) {
 }
 
 func TestIdleIsNotMotion(t *testing.T) {
-	src := newSource(t.Logf)
+	src := newSource(testInstruments(t))
 	who := &fakeSessions{}
 	events := 0
 	motionNow := false
-	d := newDirector(testConfig(t), src, who, func(b bool) { motionNow = b; events++ }, t.Logf)
+	d := newDirector(testConfig(t), src, who, func(b bool) { motionNow = b; events++ }, testInstruments(t))
 	now := time.Now()
 	step := func() { now = now.Add(time.Second); d.step(now) }
 	alice := logind.Session{UID: 1000, Name: "alice", Class: "user"}
@@ -712,7 +712,7 @@ func TestStore(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.VideoDir = filepath.Join(t.TempDir(), "video")
 	saved := 0
-	s, err := newStore(cfg, func() { saved++ }, t.Logf)
+	s, err := newStore(cfg, func() { saved++ }, testInstruments(t))
 	if err != nil {
 		t.Fatal(err)
 	}

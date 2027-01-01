@@ -1,0 +1,138 @@
+package camera
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync/atomic"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+
+	"snoopy/internal/telemetry"
+)
+
+// states are the values of the attribute "state" of snoopy.camera.state, by
+// the message that the camera shows instead of the screen.
+var states = map[string]string{
+	"":           "live",
+	msgLocked:    "locked",
+	msgNobody:    "no_session",
+	msgNoPicture: "no_picture",
+	msgWaiting:   "waiting",
+	msgUnknown:   "unknown",
+}
+
+// instruments are the camera's log and metrics. docs/telemetry.md lists them;
+// keep the two in sync. Viewers are never identified.
+type instruments struct {
+	*telemetry.Telemetry
+	log *slog.Logger
+
+	framesReceived  metric.Int64Counter
+	onvifRequests   metric.Int64Counter
+	authFailures    metric.Int64Counter
+	motionEvents    metric.Int64Counter
+	encoderRestarts metric.Int64Counter
+	videoBytes      metric.Int64Counter
+	framesDropped   metric.Int64Counter
+
+	// For the gauges. The functions are set while the parts are put
+	// together, before observe.
+	shown            atomic.Pointer[string]
+	sources, readers func() int
+}
+
+func newInstruments(t *telemetry.Telemetry) *instruments {
+	in := &instruments{Telemetry: t, log: t.Log}
+	// An instrument with a valid, constant name cannot fail.
+	counter := func(name, unit, text string) metric.Int64Counter {
+		c, _ := t.Meter.Int64Counter(name, metric.WithUnit(unit), metric.WithDescription(text))
+		return c
+	}
+	in.framesReceived = counter("snoopy.camera.frames.received", "{frame}", "Pictures received from recorders")
+	in.onvifRequests = counter("snoopy.camera.onvif.requests", "{request}", "ONVIF requests, by service and result")
+	in.authFailures = counter("snoopy.camera.auth.failures", "{attempt}", "Sign-ins with a wrong user name or password")
+	in.motionEvents = counter("snoopy.camera.motion.events", "{event}", "Times that motion started")
+	in.encoderRestarts = counter("snoopy.camera.encoder.restarts", "{restart}", "Times that the video encoder ended and was started again")
+	in.videoBytes = counter("snoopy.camera.video.bytes", "By", "Video written to the disk")
+	in.framesDropped = counter("snoopy.camera.video.frames.dropped", "{frame}", "Frames not saved because the disk was too slow")
+	return in
+}
+
+// observe starts reporting the gauges.
+func (in *instruments) observe() {
+	gauge := func(name, unit, text string, read metric.Int64Callback) {
+		_, _ = in.Meter.Int64ObservableGauge(name, metric.WithUnit(unit), metric.WithDescription(text), metric.WithInt64Callback(read))
+	}
+	gauge("snoopy.camera.sources", "{recorder}", "Recorders that are connected", func(_ context.Context, o metric.Int64Observer) error {
+		o.Observe(int64(in.sources()))
+		return nil
+	})
+	gauge("snoopy.camera.rtsp.readers", "{reader}", "RTSP clients that are watching", func(_ context.Context, o metric.Int64Observer) error {
+		o.Observe(int64(in.readers()))
+		return nil
+	})
+	gauge("snoopy.camera.state", "1", "1 for what the camera shows now, 0 for the other states", func(_ context.Context, o metric.Int64Observer) error {
+		now := in.shown.Load()
+		for msg, state := range states {
+			var v int64
+			if now != nil && *now == msg {
+				v = 1
+			}
+			o.Observe(v, metric.WithAttributes(attribute.String("state", state)))
+		}
+		return nil
+	})
+}
+
+// show notes the message that is shown, "" for the screen.
+func (in *instruments) show(msg string) {
+	if s := in.shown.Load(); s == nil || *s != msg {
+		in.shown.Store(&msg)
+	}
+}
+
+func (in *instruments) authFailed(service string) {
+	in.authFailures.Add(context.Background(), 1, metric.WithAttributes(attribute.String("service", service)))
+}
+
+func (in *instruments) onvifRequest(ctx context.Context, service, action, result string) {
+	trace.SpanFromContext(ctx).SetAttributes(
+		attribute.String("snoopy.onvif.service", service), attribute.String("snoopy.onvif.action", action), attribute.String("snoopy.onvif.result", result))
+	in.onvifRequests.Add(ctx, 1, metric.WithAttributes(attribute.String("service", service), attribute.String("result", result)))
+}
+
+// http records the requests to the camera. The pictures that snoopy-hub
+// fetches all the time get a span only if the hub sent a trace: then somebody
+// is waiting for that one.
+func (in *instruments) http(h http.Handler) http.Handler {
+	routed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Pattern = route(r.URL.Path)
+		h.ServeHTTP(w, r)
+	})
+	return in.Handler(routed, func(r *http.Request) telemetry.Coverage {
+		switch {
+		case r.URL.Path == "/sse/image":
+			return telemetry.None // see webAPI.events
+		case strings.HasPrefix(r.URL.Path, "/images/") && !telemetry.Traced(r):
+			return telemetry.MetricsOnly
+		}
+		return telemetry.Full
+	})
+}
+
+// route names a request's path without what varies, "" if it is not ours.
+func route(path string) string {
+	switch {
+	case path == "/onvif/device_service", path == "/onvif/media_service", path == "/onvif/event_service", path == "/onvif/snapshot.jpg":
+		return path
+	case strings.HasPrefix(path, "/onvif/subscription/"):
+		return "/onvif/subscription/{id}"
+	case strings.HasPrefix(path, "/images/"):
+		return "/images/{file}"
+	}
+	return ""
+}

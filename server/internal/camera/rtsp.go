@@ -19,6 +19,8 @@ import (
 	"github.com/bluenviron/gortsplib/v5/pkg/format"
 	"github.com/bluenviron/gortsplib/v5/pkg/format/rtph264"
 	"github.com/bluenviron/gortsplib/v5/pkg/liberrors"
+
+	"snoopy/internal/telemetry"
 )
 
 // rtspServer serves the camera's one stream, at any path, to readers who
@@ -26,7 +28,7 @@ import (
 // only. Nobody can publish to it.
 type rtspServer struct {
 	user, password string
-	logf           func(string, ...any)
+	in             *instruments
 	server         *gortsplib.Server
 
 	mu       sync.Mutex
@@ -36,10 +38,28 @@ type rtspServer struct {
 	sps, pps []byte
 	t0       time.Time
 	tsOffset uint32
+
+	readersMu sync.Mutex // not mu: gortsplib calls back while it is held
+	readers   map[*gortsplib.ServerSession]struct{}
 }
 
-func startRTSP(addr string, port int, user, password string, logf func(string, ...any)) (*rtspServer, error) {
-	s := &rtspServer{user: user, password: password, logf: logf}
+// count returns how many readers are watching.
+func (s *rtspServer) count() int {
+	s.readersMu.Lock()
+	defer s.readersMu.Unlock()
+	return len(s.readers)
+}
+
+// OnSessionClose forgets a reader.
+func (s *rtspServer) OnSessionClose(ctx *gortsplib.ServerHandlerOnSessionCloseCtx) {
+	s.readersMu.Lock()
+	defer s.readersMu.Unlock()
+	delete(s.readers, ctx.Session)
+}
+
+func startRTSP(addr string, port int, user, password string, in *instruments) (*rtspServer, error) {
+	s := &rtspServer{user: user, password: password, in: in, readers: map[*gortsplib.ServerSession]struct{}{}}
+	in.readers = s.count
 	s.server = &gortsplib.Server{
 		Handler:        s,
 		RTSPAddress:    net.JoinHostPort(addr, strconv.Itoa(port)),
@@ -70,7 +90,7 @@ func (s *rtspServer) publish(au accessUnit) {
 	defer s.mu.Unlock()
 	if sps, pps := au.params(); au.key && sps != nil && pps != nil && (!bytes.Equal(sps, s.sps) || !bytes.Equal(pps, s.pps)) {
 		if err := s.open(sps, pps); err != nil {
-			s.logf("RTSP: cannot create stream: %v", err)
+			s.in.log.Error(fmt.Sprintf("RTSP: cannot create stream: %v", err))
 			return
 		}
 	}
@@ -83,7 +103,7 @@ func (s *rtspServer) publish(au accessUnit) {
 	}
 	pkts, err := s.enc.Encode(nals)
 	if err != nil {
-		s.logf("RTSP: packetise: %v", err)
+		s.in.log.Warn(fmt.Sprintf("RTSP: packetise: %v", err))
 		return
 	}
 	now := time.Now()
@@ -91,7 +111,7 @@ func (s *rtspServer) publish(au accessUnit) {
 	for _, p := range pkts {
 		p.Timestamp = ts
 		if err := s.stream.WritePacketRTPWithNTP(s.media, p, now); err != nil {
-			s.logf("RTSP: write: %v", err)
+			s.in.log.Warn(fmt.Sprintf("RTSP: write: %v", err))
 			return
 		}
 	}
@@ -99,7 +119,7 @@ func (s *rtspServer) publish(au accessUnit) {
 
 func (s *rtspServer) open(sps, pps []byte) error {
 	if s.stream != nil {
-		s.logf("RTSP: stream parameters changed; readers must reconnect")
+		s.in.log.Warn("RTSP: stream parameters changed; readers must reconnect")
 		s.stream.Close()
 		s.stream = nil
 	}
@@ -178,6 +198,9 @@ func (s *rtspServer) authorized(conn *gortsplib.ServerConn, req *base.Request) b
 
 func (s *rtspServer) serve(conn *gortsplib.ServerConn, req *base.Request) (*base.Response, *gortsplib.ServerStream, error) {
 	if !s.authorized(conn, req) {
+		if len(req.Header["Authorization"]) > 0 { // without, it only asks for the challenge
+			s.in.authFailed("rtsp")
+		}
 		return &base.Response{StatusCode: base.StatusUnauthorized}, nil, liberrors.ErrServerAuth{}
 	}
 	st := s.current()
@@ -202,12 +225,17 @@ func (s *rtspServer) OnSetup(ctx *gortsplib.ServerHandlerOnSetupCtx) (*base.Resp
 
 // OnAnnounce refuses publishers.
 func (s *rtspServer) OnAnnounce(ctx *gortsplib.ServerHandlerOnAnnounceCtx) (*base.Response, error) {
-	s.logf("RTSP: refused publish attempt from %s", ctx.Conn.NetConn().RemoteAddr())
+	s.in.log.Warn("RTSP: refused a publish attempt",
+		telemetry.LocalText("RTSP: refused publish attempt from %s", ctx.Conn.NetConn().RemoteAddr()))
 	return &base.Response{StatusCode: base.StatusForbidden}, errors.New("publishing is not allowed")
 }
 
 // OnPlay logs who started watching.
 func (s *rtspServer) OnPlay(ctx *gortsplib.ServerHandlerOnPlayCtx) (*base.Response, error) {
-	s.logf("RTSP: %s started watching", ctx.Conn.NetConn().RemoteAddr())
+	s.in.log.Info("RTSP: a viewer started watching",
+		telemetry.LocalText("RTSP: %s started watching", ctx.Conn.NetConn().RemoteAddr()))
+	s.readersMu.Lock()
+	s.readers[ctx.Session] = struct{}{}
+	s.readersMu.Unlock()
 	return &base.Response{StatusCode: base.StatusOK}, nil
 }
