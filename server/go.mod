@@ -8,6 +8,7 @@ require (
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/google/uuid v1.6.0
 	github.com/pion/rtp v1.10.5
+	github.com/yalue/onnxruntime_go v1.32.1
 	go.opentelemetry.io/contrib/bridges/otelslog v0.21.1
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.73.0
 	go.opentelemetry.io/otel v1.48.0
