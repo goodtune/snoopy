@@ -258,7 +258,8 @@ CI mirrors these commands; keep them passing locally before pushing.
   static entries keep working. Browse subscribes to the ServiceBrowser
   signals before `ServiceBrowserNew` so no early `ItemNew` is lost.
 - **Hub proxy**: the hub only connects to `Service.DialAddr()` of a registry
-  entry looked up by id; never build an upstream URL from request data other
+  entry looked up by id, in a URL always through `Service.URL`, which escapes
+  an IPv6 zone; never build an upstream URL from request data other
   than a name that passed `ValidImageName`. The desktop client must not
   follow redirects (`registry.NewHTTPClient`). Keep one upstream SSE
   connection per online desktop (`upstream.Manager`), fanned out to

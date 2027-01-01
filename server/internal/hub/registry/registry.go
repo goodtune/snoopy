@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net"
 	"net/netip"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -52,13 +53,20 @@ type Service struct {
 }
 
 // DialAddr is the host:port the hub connects to: the preferred resolved
-// address, else the configured host.
+// address, else the configured host. An IPv6 link-local address keeps its
+// zone as net.Dial wants it (fe80::1%eth0); use URL for a URL.
 func (s Service) DialAddr() string {
 	host := s.Host
 	if len(s.Addresses) > 0 {
 		host = s.Addresses[0]
 	}
 	return net.JoinHostPort(host, strconv.Itoa(s.Port))
+}
+
+// URL is the http URL of path, which starts with a slash, at DialAddr. url.URL
+// escapes the % before a zone as RFC 6874 asks (http://[fe80::1%25eth0]:8900/).
+func (s Service) URL(path string) string {
+	return (&url.URL{Scheme: "http", Host: s.DialAddr(), Path: path}).String()
 }
 
 // RTSPURL is the stream URL by host name (preferred: it works from the
