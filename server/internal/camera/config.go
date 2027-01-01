@@ -82,7 +82,7 @@ func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Wr
 	fs.Float64Var(&c.MotionPercent, "motion-percent", 0.1, usage("motion-percent", "Share of the screen, in percent, that has to change to count as motion"))
 	fs.DurationVar(&c.MotionHold, "motion-hold", 30*time.Second, usage("motion-hold", "How long motion lasts after the last change"))
 	fs.StringVar(&c.MAC, "mac", "", usage("mac", "MAC address to report (empty: that of the interface the video recorder connects to)"))
-	fs.BoolVar(&c.Discovery, "discovery", true, usage("discovery", "Let video recorders (ONVIF, UDP 3702) and snoopy-hub (mDNS) find the camera on the local network"))
+	fs.BoolVar(&c.Discovery, "discovery", true, usage("discovery", "Let video recorders (ONVIF, UDP 3702) and snoopy-hub and VLC (mDNS) find the camera on the local network"))
 	fs.StringVar(&idle, "idle-panels", strings.Join(panels, ","), usage("idle-panels", "What to show about this computer while nobody is using it, in this order; none shows only why"))
 	fs.StringVar(&c.IdleText, "idle-text", "", usage("idle-text", "A line of your own to show while nobody is using this computer"))
 	fs.BoolVar(&c.Video, "video", true, usage("video", "Save the video in -video-dir"))

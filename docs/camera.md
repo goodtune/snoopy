@@ -124,16 +124,23 @@ What the hub reads, with HTTP Digest sign-in (this may change before 1.0):
 | `GET /images/<number>.jpg` | That picture, for about 10 seconds |
 | `GET /images/waiting.jpg` | The newest picture |
 
-The mDNS record (`_snoopy._tcp`) has the TXT records `ver=<version>`,
+The mDNS record for the hub (`_snoopy._tcp`) has the TXT records `ver=<version>`,
 `proto=http`, `path=/`, `sse=/sse/image`, `camera=1`, `auth=digest` and
 `rtsp=<port>`.
 
 ## Watch in VLC
 
-Open `rtsp://HOST:8555/` (**Media → Open Network Stream**) and enter the user
-name and password from `camera.conf` when VLC asks. Any path works. The video
-is H.264 over TCP, and the viewer's address needs access to 8555/tcp. The
-stream is not in VLC's list of local network services; snoopy-hub links to it.
+On the same network, VLC lists the camera by its name under **Local Network**
+in the playlist: *Zeroconf network services* on Linux, *mDNS Network Discovery*
+elsewhere. On another network, open `rtsp://HOST:8555/` (**Media → Open Network
+Stream**). Either way, enter the user name and password from `camera.conf` when
+VLC asks. The video is H.264 over TCP, and the viewer's address needs access to
+8555/tcp.
+
+For the list, Avahi has to run on the computer. The camera announces
+`_rtsp._tcp` with the TXT record `path=/`; any path works, also none. It does
+not if `SNOOPY_CAMERA_DISCOVERY` is off or `SNOOPY_CAMERA_ADDR` is a loopback
+address. To see the record: `avahi-browse -rt _rtsp._tcp`.
 
 ## Adopt it in UniFi Protect
 
@@ -168,7 +175,7 @@ Flag, then environment, then default. systemd reads the environment from
 | `-addr` | `SNOOPY_CAMERA_ADDR` | `0.0.0.0` | Bind address for ONVIF and RTSP |
 | `-onvif-port` | `SNOOPY_CAMERA_ONVIF_PORT` | `8000` | ONVIF port |
 | `-rtsp-port` | `SNOOPY_CAMERA_RTSP_PORT` | `8555` | RTSP port |
-| `-discovery` | `SNOOPY_CAMERA_DISCOVERY` | `true` | Let video recorders (ONVIF) and snoopy-hub (mDNS) find the camera |
+| `-discovery` | `SNOOPY_CAMERA_DISCOVERY` | `true` | Let video recorders (ONVIF) and snoopy-hub and VLC (mDNS) find the camera |
 | `-size` | `SNOOPY_CAMERA_SIZE` | `1920x1080` | Picture size; the screen is scaled to fit |
 | `-fps` | `SNOOPY_CAMERA_FPS` | `5` | Frames per second (the screen itself is updated once a second) |
 | `-motion-percent` | `SNOOPY_CAMERA_MOTION_PERCENT` | `0.1` | Share of the screen that has to change to count as motion |

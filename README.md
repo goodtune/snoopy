@@ -54,7 +54,7 @@ capturing long-running screen activity without manual effort.
   it for `snoopy-camera`, which needs it too. Without it recording still works.
   Install with `sudo dnf install ffmpeg` or `sudo apt install ffmpeg`.
 - Avahi daemon, optional: `snoopy-camera` uses it to announce itself to
-  `snoopy-hub`.
+  `snoopy-hub` and VLC.
 
 ## Install
 
@@ -138,7 +138,7 @@ snoopy.service`. To keep watching:
    | Web page, `http://HOST:8900/` | [snoopy-hub](docs/hub.md), or one picture at `http://HOST:8000/onvif/snapshot.jpg` |
    | RTSP, `rtsp://HOST:8554/` | `rtsp://HOST:8555/`, always with a sign-in ([VLC](docs/camera.md#watch-in-vlc)) |
    | mDNS `_snoopy._tcp` of each user | `_snoopy._tcp` of the computer, port 8000 |
-   | mDNS `_rtsp._tcp` | None: enter the address in VLC |
+   | mDNS `_rtsp._tcp` of each user | `_rtsp._tcp` of the computer, port 8555: VLC lists it and asks for the sign-in |
 
 3. In the hub, add the desktops' sign-ins to `SNOOPY_HUB_CAMERA_LOGINS`, and
    change entries in `SNOOPY_HUB_STATIC` that name port 8900 or `rtsp=8554`.
