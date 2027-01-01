@@ -58,6 +58,9 @@ func TestCameraDescribesItself(t *testing.T) {
 	if info.Manufacturer != "Snoopy" {
 		t.Errorf("manufacturer %q", info.Manufacturer)
 	}
+	if info.Model != "Camera" {
+		t.Errorf("model %q", info.Model)
+	}
 	profiles, err := c.GetProfiles(ctx)
 	if err != nil {
 		t.Fatal(err)
