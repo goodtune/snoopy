@@ -79,3 +79,11 @@
 # machine resumes, a recorder that is not running yet is reported as
 # "degraded" (reason startup_grace) instead of "absent" for this long.
 #SNOOPY_ATTEST_STARTUP_GRACE=30s
+
+# Telemetry (optional; see /usr/share/doc/snoopy/telemetry.md): metrics, logs
+# and traces for an OpenTelemetry collector, for example Grafana Alloy on this
+# computer. Off until an endpoint is set. Other standard OTEL_* variables work
+# too; only OTLP over HTTP is supported.
+#OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+#OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=home
+#OTEL_LOGS_EXPORTER=none

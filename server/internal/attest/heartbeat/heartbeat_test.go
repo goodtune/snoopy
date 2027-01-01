@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"snoopy/internal/attest/pki"
+	"snoopy/internal/telemetry"
 )
 
 // kproxy is a minimal KProxy presence endpoint as specified in
@@ -150,7 +151,7 @@ func startSender(t *testing.T, k *kproxy, cert tls.Certificate, interval time.Du
 		Interval:        interval,
 		RetryBase:       10 * time.Millisecond,
 		RetryMax:        40 * time.Millisecond,
-		Logf:            t.Logf,
+		Telemetry:       telemetry.Nop(telemetry.Logf(t.Logf)),
 		OnResult:        res.add,
 	})
 	ctx, cancel := context.WithCancel(context.Background())

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -18,10 +19,13 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+
 	"snoopy/internal/attest"
 	"snoopy/internal/attest/logind"
 	"snoopy/internal/attest/pki"
 	"snoopy/internal/attest/procfs"
+	"snoopy/internal/telemetry"
 )
 
 // Build metadata, set at link time by GoReleaser via -X main.version=... etc.
@@ -147,32 +151,40 @@ func cmdRun(cfg *attest.Config, args []string, stderr io.Writer) int {
 	if rc := parseSub(fs, args, stderr); rc >= 0 {
 		return rc
 	}
-	logger := log.New(stderr, "", 0)
+	local := func(line string) { _, _ = fmt.Fprintln(stderr, line) }
 	if err := cfg.RequireDevice(); err != nil {
-		logger.Printf("invalid configuration: %v", err)
+		local(fmt.Sprintf("invalid configuration: %v", err))
 		return 2
 	}
 	if err := cfg.Resolve(nil); err != nil {
-		logger.Printf("invalid configuration: %v", err)
+		local(fmt.Sprintf("invalid configuration: %v", err))
 		return 2
 	}
 	warnNotRoot(stderr, "other users' processes cannot be inspected and every check will fail")
+	tel, stopTelemetry := telemetry.Setup(context.Background(), telemetry.Options{
+		Component: "attest", Version: buildVersion(), Local: local,
+		Attributes: []attribute.KeyValue{
+			attribute.String("device_id", cfg.DeviceID), attribute.String("user", cfg.User), attribute.Int64("uid", int64(cfg.UID)),
+		},
+	})
+	defer stopTelemetry()
+	defer tel.CaptureStdLog()()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	lc, err := logind.Connect()
 	if err != nil {
-		logger.Printf("%v", err)
+		tel.Log.Error(err.Error())
 		return 1
 	}
 	defer func() { _ = lc.Close() }()
 	err = attest.Run(ctx, cfg, buildVersion(), attest.Deps{
-		Logind: lc,
-		Proc:   procfs.Default,
-		Now:    time.Now,
-		Logf:   logger.Printf,
+		Logind:    lc,
+		Proc:      procfs.Default,
+		Now:       time.Now,
+		Telemetry: tel,
 	})
 	if err != nil {
-		logger.Printf("fatal: %v", err)
+		tel.Log.Error(fmt.Sprintf("fatal: %v", err))
 		return 1
 	}
 	return 0
@@ -232,24 +244,24 @@ func cmdCheck(cfg *attest.Config, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer func() { _ = lc.Close() }()
-	logger := log.New(stderr, "", 0)
+	logger := telemetry.Logf(log.New(stderr, "", 0).Printf)
 	// No URL: check never sends heartbeats. No grace either: an admin wants
 	// to see the plain result.
 	checkCfg := *cfg
 	checkCfg.URL = ""
 	checkCfg.StartupGrace = 0
 	svc, err := attest.NewService(&checkCfg, buildVersion(), attest.Deps{
-		Logind: lc,
-		Proc:   procfs.Default,
-		Now:    time.Now,
-		Logf:   func(string, ...any) {},
+		Logind:    lc,
+		Proc:      procfs.Default,
+		Now:       time.Now,
+		Telemetry: telemetry.Nop(slog.New(slog.DiscardHandler)),
 	})
 	if err != nil {
-		logger.Printf("snoopy-attest check: %v", err)
+		logger.Error(fmt.Sprintf("snoopy-attest check: %v", err))
 		return 1
 	}
 	if svc.Frame != nil {
-		svc.Frame.Logf = logger.Printf
+		svc.Frame.Log = logger
 	}
 	ev := svc.Evaluate(context.Background())
 	if *asJSON {

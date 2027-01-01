@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -19,7 +20,13 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+
 	"snoopy/internal/attest/pki"
+	"snoopy/internal/telemetry"
 )
 
 // ProtocolVersion is the "v" field of every heartbeat.
@@ -145,7 +152,7 @@ type Config struct {
 	RetryBase time.Duration // first transient-failure retry delay (default 500ms)
 	RetryMax  time.Duration // cap of the retry delay (default 5s)
 	Now       func() time.Time
-	Logf      func(format string, args ...any)
+	Telemetry *telemetry.Telemetry // nil means nobody asks
 	OnResult  func(Result)
 }
 
@@ -165,6 +172,8 @@ func SeqBase(uptime time.Duration) uint64 {
 // than one request in flight.
 type Sender struct {
 	cfg    Config
+	log    *slog.Logger
+	sent   metric.Int64Counter
 	notify chan struct{}
 
 	mu     sync.Mutex
@@ -183,13 +192,16 @@ func New(cfg Config) *Sender {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	if cfg.Logf == nil {
-		cfg.Logf = func(string, ...any) {}
+	if cfg.Telemetry == nil {
+		cfg.Telemetry = telemetry.Nop(slog.New(slog.DiscardHandler))
 	}
 	if cfg.FirstSeq == 0 {
 		cfg.FirstSeq = 1
 	}
-	return &Sender{cfg: cfg, notify: make(chan struct{}, 1), seq: cfg.FirstSeq - 1}
+	// An instrument with a valid, constant name cannot fail.
+	sent, _ := cfg.Telemetry.Meter.Int64Counter("snoopy.attest.heartbeats", metric.WithUnit("{heartbeat}"),
+		metric.WithDescription("Heartbeats sent to KProxy, by result"))
+	return &Sender{cfg: cfg, log: cfg.Telemetry.Log, sent: sent, notify: make(chan struct{}, 1), seq: cfg.FirstSeq - 1}
 }
 
 // Update records the latest evaluation. A change of state (or of the reasons)
@@ -248,7 +260,7 @@ func (s *Sender) Run(ctx context.Context) {
 		if r == nil {
 			continue
 		}
-		res, oc := s.send(ctx, *r)
+		res, oc := s.report(ctx, *r)
 		if ctx.Err() != nil {
 			return
 		}
@@ -258,7 +270,7 @@ func (s *Sender) Run(ctx context.Context) {
 		switch oc {
 		case outcomeOK:
 			if attempt > 0 || rejectedLogged {
-				s.cfg.Logf("heartbeat: delivered again (seq %d)", res.Seq)
+				s.log.Info(fmt.Sprintf("heartbeat: delivered again (seq %d)", res.Seq))
 			}
 			attempt = 0
 			rejectedLogged = false
@@ -268,7 +280,7 @@ func (s *Sender) Run(ctx context.Context) {
 			d := s.backoff(attempt)
 			attempt++
 			if attempt == 1 || attempt%10 == 0 {
-				s.cfg.Logf("heartbeat: %s; retrying in %v (attempt %d)", res.Error, d.Round(time.Millisecond), attempt)
+				s.log.Warn(fmt.Sprintf("heartbeat: %s; retrying in %v (attempt %d)", res.Error, d.Round(time.Millisecond), attempt))
 			}
 			retry = time.NewTimer(d)
 			retryC = retry.C
@@ -276,13 +288,13 @@ func (s *Sender) Run(ctx context.Context) {
 			stopRetry()
 			attempt = 0
 			if !rejectedLogged {
-				s.cfg.Logf("heartbeat: WARNING: KProxy rejected this device (HTTP %d); is the pin registered? Retrying every %v", res.Status, s.cfg.Interval)
+				s.log.Warn(fmt.Sprintf("heartbeat: WARNING: KProxy rejected this device (HTTP %d); is the pin registered? Retrying every %v", res.Status, s.cfg.Interval))
 				rejectedLogged = true
 			}
 		case outcomeError:
 			stopRetry()
 			attempt = 0
-			s.cfg.Logf("heartbeat: %s; next attempt in %v", res.Error, s.cfg.Interval)
+			s.log.Warn(fmt.Sprintf("heartbeat: %s; next attempt in %v", res.Error, s.cfg.Interval))
 		}
 	}
 }
@@ -296,6 +308,25 @@ func (s *Sender) backoff(attempt int) time.Duration {
 	// Full range jitter in [d/2, d].
 	half := d / 2
 	return half + time.Duration(rand.Int64N(int64(half)+1)) //nolint:gosec // jitter, not security
+}
+
+// resultNames are the values of the attribute "result" of snoopy.attest.heartbeats.
+var resultNames = map[outcome]string{outcomeOK: "ok", outcomeTransient: "failed", outcomeRejected: "rejected", outcomeError: "error"}
+
+// report sends one heartbeat in a span, which the request to KProxy is part of.
+func (s *Sender) report(ctx context.Context, r Report) (Result, outcome) {
+	sctx, span := s.cfg.Telemetry.Tracer.Start(ctx, "snoopy.attest.heartbeat", trace.WithAttributes(attribute.String("snoopy.attest.state", r.State)))
+	defer span.End()
+	res, oc := s.send(sctx, r)
+	if ctx.Err() != nil {
+		return res, oc // cut off by the shutdown
+	}
+	s.sent.Add(sctx, 1, metric.WithAttributes(attribute.String("result", resultNames[oc])))
+	span.SetAttributes(attribute.String("snoopy.attest.heartbeat.result", resultNames[oc]))
+	if oc != outcomeOK {
+		span.SetStatus(codes.Error, res.Error)
+	}
+	return res, oc
 }
 
 func (s *Sender) send(ctx context.Context, r Report) (Result, outcome) {

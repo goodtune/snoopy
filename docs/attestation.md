@@ -122,7 +122,11 @@ SHA-256 over the DER `SubjectPublicKeyInfo` of the certificate: the HPKP /
 OpenSSL: `openssl x509 -in cert.pem -pubkey -noout | openssl pkey -pubin
 -outform der | openssl dgst -sha256 -binary | base64`.
 
-**Request.** `Content-Type: application/json`, body:
+**Request.** `Content-Type: application/json`. If the attestor sends
+[telemetry](telemetry.md), the request also has a W3C `traceparent` header. It
+is optional and informational: KProxy may continue the trace, and must not
+refuse a heartbeat or decide anything because of the header, its absence or its
+content. Body:
 
 ```json
 {"v":1,"device_id":"kids-desk","state":"recording","reasons":[],"seq":123,

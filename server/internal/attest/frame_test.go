@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"snoopy/internal/telemetry"
 )
 
 func pgm(w, h int, fill func(i int) byte) []byte {
@@ -130,7 +132,7 @@ func TestFrameCheckerMissingFFmpeg(t *testing.T) {
 	f := &FrameChecker{
 		FFmpeg: "ffmpeg", Interval: time.Minute,
 		LookPath: func(string) (string, error) { return "", errors.New("not found") },
-		Logf:     func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) },
+		Log:      telemetry.Logf(func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }),
 	}
 	for range 3 {
 		f.Run(context.Background(), time.Now(), "/x.webm")
