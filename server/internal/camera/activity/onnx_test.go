@@ -3,13 +3,7 @@
 package activity
 
 import (
-	"bytes"
-	"encoding/binary"
-	"image"
 	"image/color"
-	"image/draw"
-	"image/jpeg"
-	_ "image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -21,6 +15,8 @@ import (
 	"time"
 
 	_ "golang.org/x/image/webp"
+
+	"snoopy/internal/camera/activity/activitytest"
 )
 
 // These tests need ONNX Runtime (SNOOPY_TEST_ACTIVITY_LIBRARY, an absolute
@@ -35,36 +31,13 @@ func testLibrary(t testing.TB) string {
 	return l
 }
 
-// pb encodes protocol buffer fields: a string, bytes or message, or a number.
-func pb(field int, v any) []byte {
-	switch v := v.(type) {
-	case int:
-		return binary.AppendUvarint(binary.AppendUvarint(nil, uint64(field)<<3), uint64(v)) //nolint:gosec // small
-	case string:
-		return pb(field, []byte(v))
-	case []byte:
-		return append(binary.AppendUvarint(binary.AppendUvarint(nil, uint64(field)<<3|2), uint64(len(v))), v...) //nolint:gosec // small
-	}
-	panic("unsupported")
-}
-
 // colourModel is an ONNX model without any weights: its embedding of a
 // picture is the average of each channel.
 func colourModel() []byte {
-	node := func(op, in, out string) []byte {
-		return pb(1, slices.Concat(pb(1, in), pb(2, out), pb(4, op)))
-	}
-	tensor := func(field int, name string, dims ...int) []byte {
-		var shape []byte
-		for _, d := range dims {
-			shape = append(shape, pb(1, pb(1, d))...)
-		}
-		return pb(field, slices.Concat(pb(1, name), pb(2, pb(1, slices.Concat(pb(1, 1), pb(2, shape))))))
-	}
-	graph := slices.Concat(
-		node("GlobalAveragePool", "pixels", "pooled"), node("Flatten", "pooled", "embedding"),
-		pb(2, "colour"), tensor(11, "pixels", 1, 3, 32, 32), tensor(12, "embedding", 1, 3))
-	return slices.Concat(pb(1, 8), pb(7, graph), pb(8, pb(2, 13)))
+	return activitytest.Model(
+		activitytest.Node("GlobalAveragePool", []string{"pixels"}, []string{"pooled"}),
+		activitytest.Node("Flatten", []string{"pooled"}, []string{"embedding"}),
+		activitytest.Input("pixels", 1, 1, 3, 32, 32), activitytest.Output("embedding", 1, 1, 3))
 }
 
 func colourDir(t testing.TB) string {
@@ -78,7 +51,7 @@ func colourDir(t testing.TB) string {
 func TestONNX(t *testing.T) {
 	library, dir := testLibrary(t), colourDir(t)
 	for range 2 { // it can be opened again
-		c, info, err := Open(library, dir, Limits{Threshold: 0.5, Margin: 0.1})
+		c, info, err := Open(library, dir, Overrides{share(0.5), share(0.1)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -101,7 +74,7 @@ func TestONNX(t *testing.T) {
 }
 
 func TestONNXKeepsItsMemory(t *testing.T) {
-	c, _, err := Open(testLibrary(t), colourDir(t), Limits{})
+	c, _, err := Open(testLibrary(t), colourDir(t), Overrides{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,17 +101,17 @@ func TestONNXKeepsItsMemory(t *testing.T) {
 func TestONNXUnusable(t *testing.T) {
 	library := testLibrary(t)
 	dir := colourDir(t)
-	if _, _, err := Open(filepath.Join(dir, "none.so"), dir, Limits{}); err == nil {
+	if _, _, err := Open(filepath.Join(dir, "none.so"), dir, Overrides{}); err == nil {
 		t.Error("opened without a library")
 	}
 	m := testModel()
 	m.Encoder, m.Input, m.Output = "broken.onnx", "pixels", "embedding"
 	writeModel(t, dir, m, []byte("not a model"))
-	if _, _, err := Open(library, dir, Limits{}); err == nil {
+	if _, _, err := Open(library, dir, Overrides{}); err == nil {
 		t.Error("opened a broken model")
 	}
 	// A failure leaves nothing behind that stops the next attempt.
-	c, _, err := Open(library, colourDir(t), Limits{})
+	c, _, err := Open(library, colourDir(t), Overrides{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,13 +131,13 @@ func residentKB(t testing.TB) int {
 	return n
 }
 
-func realModel(t testing.TB, l Limits) Classifier {
+func realModel(t testing.TB, o Overrides) Classifier {
 	dir := os.Getenv("SNOOPY_TEST_ACTIVITY_MODEL")
 	if dir == "" {
 		t.Skip("SNOOPY_TEST_ACTIVITY_MODEL is not set")
 	}
 	start, before := time.Now(), residentKB(t)
-	c, info, err := Open(testLibrary(t), dir, l)
+	c, info, err := Open(testLibrary(t), dir, o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,11 +146,13 @@ func realModel(t testing.TB, l Limits) Classifier {
 	return c
 }
 
-func envFloat(name string, v float64) float64 {
+func share(v float64) *float64 { return &v }
+
+func envFloat(name string) *float64 {
 	if f, err := strconv.ParseFloat(os.Getenv(name), 64); err == nil {
-		return f
+		return &f
 	}
-	return v
+	return nil
 }
 
 // TestEvaluate prints how a model does on labelled pictures:
@@ -187,16 +162,15 @@ func TestEvaluate(t *testing.T) {
 	if root == "" {
 		t.Skip("SNOOPY_TEST_ACTIVITY_IMAGES is not set")
 	}
-	l := Limits{Threshold: envFloat("SNOOPY_TEST_ACTIVITY_THRESHOLD", DefaultLimits.Threshold), Margin: envFloat("SNOOPY_TEST_ACTIVITY_MARGIN", DefaultLimits.Margin)}
-	c := realModel(t, l)
-	all := append(slices.Clone(Activities), Unknown)
+	c := realModel(t, Overrides{envFloat("SNOOPY_TEST_ACTIVITY_THRESHOLD"), envFloat("SNOOPY_TEST_ACTIVITY_MARGIN")})
+	all := append(slices.Clone(Activities[:]), Unknown)
 	matrix := map[Activity]map[Activity]int{}
 	n, right, rejected := 0, 0, 0
 	for _, want := range all {
 		files, _ := filepath.Glob(filepath.Join(root, string(want), "*"))
 		matrix[want] = map[Activity]int{}
 		for _, f := range files {
-			r, err := c.Classify(Frame{Image: load(t, f), Rect: load(t, f).Rect})
+			r, err := c.Classify(load(t, f))
 			if err != nil {
 				t.Fatal(f, err)
 			}
@@ -209,8 +183,8 @@ func TestEvaluate(t *testing.T) {
 				rejected++
 			}
 			if testing.Verbose() && r.Activity != want {
-				best := c.(*classifier).model.decide(lastEmbedding(c), Limits{})
-				t.Logf("%s/%s: %s (best %s, %.2f, margin %.2f)", want, filepath.Base(f), r.Activity, best.Activity, r.Score, r.Margin)
+				best := Activities[slices.Index(r.Scores[:], r.Score)]
+				t.Logf("%s/%s: %s (best %s, %.2f, margin %.2f)", want, filepath.Base(f), r.Activity, best, r.Score, r.Margin)
 			}
 		}
 	}
@@ -224,44 +198,27 @@ func TestEvaluate(t *testing.T) {
 	t.Logf("%d pictures: %d right, %d unknown, %d wrong (columns in the order of the rows)%s", n, right, rejected, n-right-rejected, b.String())
 }
 
-func lastEmbedding(c Classifier) []float32 {
-	return c.(*classifier).enc.(*session).out.GetData()
-}
-
-// load returns a picture as the camera would have it: a decoded JPEG.
-func load(t testing.TB, path string) *image.YCbCr {
-	f, err := os.Open(path) //nolint:gosec // a test picture
+// load returns a picture as the camera would have it.
+func load(t testing.TB, path string) Frame {
+	b, err := os.ReadFile(path) //nolint:gosec // a test picture
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = f.Close() }()
-	m, _, err := image.Decode(f)
+	m, err := DecodePicture(b)
 	if err != nil {
 		t.Fatal(path, err)
 	}
-	even := image.Rect(0, 0, m.Bounds().Dx()&^1, m.Bounds().Dy()&^1)
-	rgb := image.NewRGBA(even)
-	draw.Draw(rgb, even, image.White, image.Point{}, draw.Src)
-	draw.Draw(rgb, even, m, m.Bounds().Min, draw.Over)
-	return jpegRoundTrip(t, rgb)
-}
-
-func jpegRoundTrip(t testing.TB, m image.Image) *image.YCbCr {
-	var b bytes.Buffer
-	if err := jpeg.Encode(&b, m, &jpeg.Options{Quality: 90}); err != nil {
-		t.Fatal(err)
-	}
-	d, err := jpeg.Decode(&b)
+	f, err := FrameOf(m)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(path, err)
 	}
-	return d.(*image.YCbCr)
+	return f
 }
 
 // BenchmarkClassify measures the whole of a classification, and its model's
 // part of it.
 func BenchmarkClassify(b *testing.B) {
-	c := realModel(b, Limits{})
+	c := realModel(b, Overrides{})
 	frames := []Frame{text(1920, 1080, 1), text(1920, 1080, 2)}
 	var took []time.Duration
 	b.ReportAllocs()

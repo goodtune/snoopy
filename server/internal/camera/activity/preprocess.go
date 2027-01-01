@@ -9,10 +9,11 @@ import (
 // preprocessor turns the picture of a screen into what the image encoder was
 // trained on: resized with a widening filter (as PIL and torchvision do when
 // shrinking, so that text does not turn into noise), cropped to the middle,
-// RGB. It resizes the brightness and colour planes as they are and converts
+// RGB. (Or not cropped, if the model wants it like that.) It resizes the brightness and colour planes as they are and converts
 // only the small result, and reuses all its memory.
 type preprocessor struct {
 	size   int
+	squash bool // the whole picture, whatever its shape
 	kernel func(float64) float64
 	radius float64
 	lut    [3][256]float32 // value of a channel's byte in the tensor
@@ -36,7 +37,7 @@ type span struct {
 }
 
 func newPreprocessor(m *Model) *preprocessor {
-	p := &preprocessor{size: m.Size, kernel: triangle, radius: 1, rgb: make([]byte, m.Size*m.Size*3)}
+	p := &preprocessor{size: m.Size, squash: m.Crop == Squash, kernel: triangle, radius: 1, rgb: make([]byte, m.Size*m.Size*3)}
 	if m.Interpolation == Bicubic {
 		p.kernel, p.radius = cubic, 2
 	}
@@ -103,6 +104,9 @@ func (p *preprocessor) spans(offset, length float64, n int) []span {
 // pixels. Like torchvision's Resize and CenterCrop, it works in whole pixels
 // of the resized picture.
 func (p *preprocessor) crop(n, short int) (offset, length float64) {
+	if p.squash {
+		return 0, 1
+	}
 	resized := p.size * n / short
 	left := math.RoundToEven(float64(resized-p.size) / 2)
 	return left / float64(resized), float64(p.size) / float64(resized)

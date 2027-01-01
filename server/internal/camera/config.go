@@ -53,12 +53,32 @@ type Config struct {
 	ActivityInterval time.Duration
 	ActivityModel    string
 	ActivityLibrary  string
-	ActivityLimits   activity.Limits
+	ActivityLimits   activity.Overrides // of what the model recommends
 
 	ShowVersion bool
 
 	machineID string // file with the machine ID
 	stateDir  string // "": keep nothing
+}
+
+// Share is a flag for a number from 0 to 1 that may be left out (nil).
+type Share struct{ P **float64 }
+
+func (s Share) String() string {
+	if s.P == nil || *s.P == nil {
+		return ""
+	}
+	return strconv.FormatFloat(**s.P, 'g', -1, 64)
+}
+
+// Set implements flag.Value.
+func (s Share) Set(v string) error {
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || !(f >= 0 && f <= 1) {
+		return errors.New("must be 0-1")
+	}
+	*s.P = &f
+	return nil
 }
 
 // EnvName returns the environment variable for flag name.
@@ -98,12 +118,12 @@ func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Wr
 	fs.DurationVar(&c.VideoSegment, "video-segment", 30*time.Minute, usage("video-segment", "Length of one video file"))
 	fs.IntVar(&c.VideoDays, "video-days", 30, usage("video-days", "Delete saved video after this many days (0 keeps it)"))
 	fs.IntVar(&c.VideoFreeGB, "video-free-gb", 10, usage("video-free-gb", "Gigabytes to leave free on the disk: the oldest video is deleted first"))
-	fs.BoolVar(&c.Activity, "activity", false, usage("activity", "Classify what is on the screen (gaming, terminal, web_browsing...) on this computer and count it in the metrics; needs a model, see -activity-model"))
+	fs.BoolVar(&c.Activity, "activity", false, usage("activity", "Classify what is on the screen (gaming, terminal, web_browsing...) on this computer and count it in the metrics; needs a model: run snoopy-camera fetch-model"))
 	fs.DurationVar(&c.ActivityInterval, "activity-interval", 5*time.Second, usage("activity-interval", "How often to classify the screen"))
-	fs.StringVar(&c.ActivityModel, "activity-model", "/usr/local/share/snoopy/activity", usage("activity-model", "Directory with the model (model.json and the image encoder)"))
-	fs.StringVar(&c.ActivityLibrary, "activity-library", "/usr/lib/snoopy/libonnxruntime.so", usage("activity-library", "ONNX Runtime library that runs the model"))
-	fs.Float64Var(&c.ActivityLimits.Threshold, "activity-threshold", activity.DefaultLimits.Threshold, usage("activity-threshold", "Least probability (0-1) of an activity; below it the screen counts as unknown"))
-	fs.Float64Var(&c.ActivityLimits.Margin, "activity-margin", activity.DefaultLimits.Margin, usage("activity-margin", "Least distance (0-1) to the second most probable activity; below it the screen counts as unknown"))
+	fs.StringVar(&c.ActivityModel, "activity-model", activity.DefaultDir, usage("activity-model", "Directory with the model, as made by snoopy-camera fetch-model or import-model"))
+	fs.StringVar(&c.ActivityLibrary, "activity-library", activity.DefaultLibrary, usage("activity-library", "ONNX Runtime library that runs the model"))
+	fs.Var(Share{&c.ActivityLimits.Threshold}, "activity-threshold", usage("activity-threshold", "Least probability, `0-1`, of an activity; below it the screen counts as unknown (empty: what suits the model)"))
+	fs.Var(Share{&c.ActivityLimits.Margin}, "activity-margin", usage("activity-margin", "Least distance, `0-1`, to the second most probable activity; below it the screen counts as unknown (empty: what suits the model)"))
 	fs.BoolVar(&c.ShowVersion, "version", false, "Print version information and exit")
 
 	// Environment values become the flags' defaults, so -help shows what is
@@ -223,9 +243,6 @@ func (c *Config) validate() error {
 	}
 	if !filepath.IsAbs(c.ActivityModel) || !filepath.IsAbs(c.ActivityLibrary) {
 		errs = append(errs, "-activity-model and -activity-library must be absolute paths")
-	}
-	if l := c.ActivityLimits; !(l.Threshold >= 0 && l.Threshold <= 1 && l.Margin >= 0 && l.Margin <= 1) {
-		errs = append(errs, "-activity-threshold and -activity-margin must be 0-1")
 	}
 	if c.MAC != "" {
 		m, err := net.ParseMAC(c.MAC)

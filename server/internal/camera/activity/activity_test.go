@@ -2,8 +2,10 @@ package activity
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"log/slog"
@@ -25,7 +27,7 @@ func testModel() *Model {
 	away := []float32{-s, -s, -s}
 	return &Model{
 		Name: "test", Encoder: "encoder.onnx", Input: "in", Output: "out",
-		Size: 32, Interpolation: Bilinear, Std: [3]float32{1, 1, 1}, LogitScale: 20,
+		Size: 32, Interpolation: Bilinear, Crop: Center, PromptsSHA256: PromptsSHA256(), Dimension: 3, Std: [3]float32{1, 1, 1}, LogitScale: 20,
 		Embeddings: map[Activity][]float32{
 			Gaming: {1, 0, 0}, Terminal: {0, 1, 0}, WebBrowsing: {0, 0, 1},
 			SoftwareDevelopment: away, OfficeProductivity: away, VideoPlayback: away, Messaging: away, Desktop: away,
@@ -153,6 +155,11 @@ func TestLoadModel(t *testing.T) {
 		"other":         func(m *Model) { delete(m.Embeddings, Desktop); m.Embeddings["cooking"] = []float32{1, 0, 0} },
 		"short":         func(m *Model) { m.Embeddings[Desktop] = []float32{1} },
 		"not unit":      func(m *Model) { m.Embeddings[Desktop] = []float32{2, 0, 0} },
+		"crop":          func(m *Model) { m.Crop = "" },
+		"mean":          func(m *Model) { m.Mean[2] = float32(math.NaN()) },
+		"dimension":     func(m *Model) { m.Dimension = 4 },
+		"threshold":     func(m *Model) { two := 2.0; m.Threshold = &two },
+		"stale":         func(m *Model) { m.PromptsSHA256 = "" },
 	} {
 		m := testModel()
 		change(m)
@@ -165,6 +172,86 @@ func TestLoadModel(t *testing.T) {
 	}
 	if _, err := LoadModel(dir); err == nil || !strings.Contains(err.Error(), "SHA-256") {
 		t.Errorf("changed encoder: %v", err)
+	}
+}
+
+// A model that was prepared with other descriptions is told from one that is
+// broken, because fetching it again helps.
+func TestStaleModel(t *testing.T) {
+	old := PromptsSHA256()
+	dir := t.TempDir()
+	m := testModel()
+	m.Source = Imported
+	writeModel(t, dir, m, []byte("weights"))
+	before := Prompts[Terminal]
+	defer func() { Prompts[Terminal] = before }()
+	Prompts[Terminal] = append([]string{"a teletype"}, before...)
+	if PromptsSHA256() == old {
+		t.Fatal("the checksum does not depend on the descriptions")
+	}
+	_, err := LoadModel(dir)
+	if stale, ok := errors.AsType[*StaleError](err); !ok || stale.Source != Imported {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestModelLimits(t *testing.T) {
+	a, b := 0.9, 0.0
+	m := testModel()
+	if l := m.limits(Overrides{}); l != DefaultLimits {
+		t.Errorf("without any: %v", l)
+	}
+	m.Threshold = &a
+	if l := m.limits(Overrides{}); l != (Limits{a, DefaultLimits.Margin}) {
+		t.Errorf("the model's: %v", l)
+	}
+	if l := m.limits(Overrides{&b, &b}); l != (Limits{}) {
+		t.Errorf("overridden: %v", l)
+	}
+}
+
+func TestPictures(t *testing.T) {
+	m := image.NewNRGBA(image.Rect(3, 3, 104, 54)) // odd sides, and transparent
+	f, err := FrameOf(m)
+	if err != nil || f.Rect != image.Rect(0, 0, 100, 50) || f.Image.YCbCrAt(50, 25).Y < 250 {
+		t.Errorf("%v, %v", f.Rect, err)
+	}
+	if err := newPreprocessor(testModel()).run(f); err != nil {
+		t.Error(err)
+	}
+	if _, err := FrameOf(image.NewGray(image.Rect(0, 0, 1, 9))); err == nil {
+		t.Error("a line is a picture")
+	}
+	if _, err := DecodePicture([]byte("GIF89a")); err == nil {
+		t.Error("decoded nonsense")
+	}
+	huge := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x01\x00\x00\x00\x01\x00\x00\x08\x00\x00\x00\x00")
+	huge = binary.BigEndian.AppendUint32(huge, crc32.ChecksumIEEE(huge[12:]))
+	if _, err := DecodePicture(huge); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Errorf("huge: %v", err)
+	}
+}
+
+func TestSquash(t *testing.T) {
+	m := testModel()
+	m.Crop = Squash
+	p := newPreprocessor(m)
+	c := canvas(200, 100)
+	for y := range 100 {
+		for x := range 200 {
+			if x >= 20 { // what a crop would cut off is black
+				c.Y[c.YOffset(x, y)] = 255
+			}
+		}
+	}
+	for i := range c.Cb {
+		c.Cb[i], c.Cr[i] = 128, 128
+	}
+	if err := p.run(Frame{Image: c, Rect: c.Rect}); err != nil {
+		t.Fatal(err)
+	}
+	if l, r := p.rgb[3*(16*32)], p.rgb[3*(16*32+31)]; l > 5 || r < 250 {
+		t.Errorf("left %d, right %d", l, r)
 	}
 }
 

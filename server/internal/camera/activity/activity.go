@@ -4,8 +4,9 @@
 // process: nothing is sent anywhere.
 //
 // Only the image encoder runs here. What the descriptions (prompts.go) mean
-// to the model is worked out beforehand by cmd/gen-embeddings and stored in
-// the model directory (see Model).
+// to the model is worked out beforehand by "snoopy-camera fetch-model" or
+// "import-model" (package modeldir) and stored in the model directory (see
+// Model).
 //
 // The encoder needs cgo and ONNX Runtime and is only built with the "onnx"
 // build tag; without it, Open returns ErrNotBuilt and the rest still works.
@@ -36,13 +37,16 @@ const (
 )
 
 // Activities are those that the model chooses from, in a fixed order.
-var Activities = []Activity{
+var Activities = [8]Activity{
 	Gaming, Terminal, WebBrowsing, SoftwareDevelopment,
 	OfficeProductivity, VideoPlayback, Messaging, Desktop,
 }
 
 // ErrNotBuilt means that this binary was built without the "onnx" tag.
 var ErrNotBuilt = errors.New("activity classification is not built into this binary")
+
+// ErrNoModel means that there is no model directory, or nothing in it.
+var ErrNoModel = errors.New("there is no model")
 
 // Frame is a decoded picture of the screen. It must not change any more.
 type Frame struct {
@@ -56,6 +60,8 @@ type Result struct {
 	Activity Activity
 	Score    float64 // probability of the best match, also if it was rejected
 	Margin   float64 // how far that is above the second best
+	// Scores are the probabilities of Activities, in their order.
+	Scores [len(Activities)]float64
 
 	// Inference is how long the model ran, or 0 if it did not have to
 	// because the screen looks as it did the last time.
@@ -75,9 +81,15 @@ type Limits struct {
 	Margin    float64 // least distance to the second best
 }
 
+// Overrides replace the limits that a model comes with, if not nil.
+type Overrides struct {
+	Threshold, Margin *float64
+}
+
 // Info says what Open loaded.
 type Info struct {
 	Model   string
+	Limits  Limits
 	Runtime string // version of ONNX Runtime
 }
 
@@ -93,7 +105,7 @@ func (m *Model) decide(embedding []float32, l Limits) Result {
 	if !(norm > 0) || math.IsInf(norm, 0) || len(embedding) != m.dim() {
 		return r
 	}
-	var logits [16]float64
+	var logits [len(Activities)]float64
 	top := math.Inf(-1)
 	for i, a := range Activities {
 		var dot float64
@@ -110,7 +122,8 @@ func (m *Model) decide(embedding []float32, l Limits) Result {
 	}
 	best, first, second := Unknown, 0.0, 0.0
 	for i, a := range Activities {
-		switch p := logits[i] / sum; {
+		r.Scores[i] = logits[i] / sum
+		switch p := r.Scores[i]; {
 		case p > first:
 			best, first, second = a, p, first
 		case p > second:
@@ -124,6 +137,7 @@ func (m *Model) decide(embedding []float32, l Limits) Result {
 	return r
 }
 
-// DefaultLimits rather answer Unknown than something wrong. They were chosen
+// DefaultLimits are for a model that does not come with its own. They rather
+// answer Unknown than something wrong, and were chosen for modeldir.TinyCLIP
 // together with Prompts.
-var DefaultLimits = Limits{Threshold: 0.6, Margin: 0.3}
+var DefaultLimits = Limits{Threshold: 0.7, Margin: 0.6}

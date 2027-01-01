@@ -3,8 +3,8 @@ package activity
 // Prompts describe each activity in several ways; the model's text
 // embeddings of them are averaged. They were chosen with screenshots of
 // about fifty applications and three models, so that they suit CLIP-family
-// models in general. Changing them has no effect until the model directory
-// is generated again (cmd/gen-embeddings).
+// models in general. After a change, every model directory has to be made
+// again: LoadModel refuses those made with other descriptions.
 var Prompts = map[Activity][]string{
 	Gaming: {
 		"a screenshot of a video game",

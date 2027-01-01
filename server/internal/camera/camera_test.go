@@ -40,7 +40,7 @@ func TestParseConfig(t *testing.T) {
 	c, err := ParseConfig(envOf(map[string]string{
 		"SNOOPY_CAMERA_USER": "viewer", "SNOOPY_CAMERA_PASSWORD": "hunter2", "SNOOPY_CAMERA_NAME": "Desk",
 		"SNOOPY_CAMERA_SIZE": "1280x720", "SNOOPY_CAMERA_FPS": "2", "SNOOPY_CAMERA_DISCOVERY": "no",
-		"SNOOPY_CAMERA_ACTIVITY": "yes", "SNOOPY_CAMERA_ACTIVITY_INTERVAL": "10s",
+		"SNOOPY_CAMERA_ACTIVITY": "yes", "SNOOPY_CAMERA_ACTIVITY_INTERVAL": "10s", "SNOOPY_CAMERA_ACTIVITY_MARGIN": "0",
 	}), []string{"-fps", "3"}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -48,10 +48,10 @@ func TestParseConfig(t *testing.T) {
 	if c.Width != 1280 || c.Height != 720 || c.FPS != 3 || c.Discovery || c.Name != "Desk" || c.Password != "hunter2" || c.ONVIFPort != 8000 {
 		t.Errorf("config: %+v", c)
 	}
-	if !c.Activity || c.ActivityInterval != 10*time.Second || c.ActivityLimits != activity.DefaultLimits {
+	if !c.Activity || c.ActivityInterval != 10*time.Second || c.ActivityLimits.Threshold != nil || c.ActivityLimits.Margin == nil || *c.ActivityLimits.Margin != 0 {
 		t.Errorf("activity: %+v", c)
 	}
-	if c, err := ParseConfig(envOf(signIn), nil, io.Discard); err != nil || c.Activity || c.ActivityInterval != 5*time.Second {
+	if c, err := ParseConfig(envOf(signIn), nil, io.Discard); err != nil || c.Activity || c.ActivityInterval != 5*time.Second || c.ActivityLimits != (activity.Overrides{}) || c.ActivityModel != "/var/lib/snoopy/activity" {
 		t.Errorf("activity by default: %+v, %v", c, err)
 	}
 	for _, args := range [][]string{

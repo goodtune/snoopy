@@ -2,6 +2,9 @@
 // (such as UniFi Protect) as an ONVIF network camera, using the pictures the
 // snoopy recorder takes. See docs/camera.md.
 //
+// "snoopy-camera fetch-model", "import-model" and "activity-test" are for the
+// administrator, about the model of the activity classification.
+//
 // Exit status: 0 on SIGINT/SIGTERM or -help/-version, 1 on runtime errors
 // (no ffmpeg, a port that cannot be bound), 2 on invalid flags or
 // SNOOPY_CAMERA_* values, including a missing user name or password.
@@ -66,9 +69,15 @@ func main() {
 }
 
 func realMain(args []string, lookupEnv func(string) (string, bool), stdout, stderr io.Writer) int {
+	if len(args) > 0 {
+		if command := newModelCommands(lookupEnv, stdout, stderr).find(args[0]); command != nil {
+			return command(args[1:])
+		}
+	}
 	cfg, err := camera.ParseConfig(lookupEnv, args, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
+			_, _ = fmt.Fprint(stderr, modelUsage)
 			return 0
 		}
 		_, _ = fmt.Fprintf(stderr, "snoopy-camera: %v\n", err)
