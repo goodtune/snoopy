@@ -32,11 +32,11 @@ type staleMonitor struct {
 	after time.Duration
 	// frame returns the sequence number and time of the newest frame.
 	frame func() (uint64, time.Time)
-	// newest returns the recording in progress.
-	newest func() (string, error)
-	stat   func(string) (os.FileInfo, error)
-	locked func() bool
-	logf   func(string, ...any)
+	// current returns the recording in progress, "" before the first.
+	current func() string
+	stat    func(string) (os.FileInfo, error)
+	locked  func() bool
+	logf    func(string, ...any)
 
 	started   time.Time // first check
 	lastSeq   uint64
@@ -108,8 +108,8 @@ func (m *staleMonitor) check(now time.Time) {
 
 // grew reports whether the recording changed since the last call.
 func (m *staleMonitor) grew() bool {
-	path, err := m.newest()
-	if err != nil {
+	path := m.current()
+	if path == "" {
 		return false
 	}
 	fi, err := m.stat(path)

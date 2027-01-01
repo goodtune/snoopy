@@ -8,14 +8,18 @@ import (
 	"image/color"
 	"image/jpeg"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"snoopy/internal/camera/frames"
 )
 
 // gnomeLikeWebM writes a VP8 WebM the way GNOME Shell's software screencast
@@ -57,9 +61,7 @@ func selectedFrames(t *testing.T, path string) [][]byte {
 	defer func() { _ = in.Close() }()
 	var frames [][]byte
 	// Same command as decode, over the finished file.
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-threads", "1", "-i", "pipe:0",
-		"-an", "-vf", "select='isnan(prev_selected_t)+gte(t-prev_selected_t,1)'", "-fps_mode", "passthrough",
-		"-c:v", "mjpeg", "-q:v", "2", "-threads", "1", "-f", "image2pipe", "pipe:1")
+	cmd := exec.CommandContext(ctx, "ffmpeg", decoderArgs(time.Second)...)
 	cmd.Stdin = in
 	out, err := cmd.Output()
 	if err != nil {
@@ -101,7 +103,7 @@ func TestFollowerShowsNewestFrameOfGrowingGNOMERecording(t *testing.T) {
 	}
 	// The whole recording's selected frames; the follower must end on the
 	// last one, and pass through later ones as the file grows.
-	f := &frameFollower{dir: dir, ffmpeg: "ffmpeg", every: time.Second, poll: 50 * time.Millisecond, logf: t.Logf}
+	f := &frameFollower{ffmpeg: "ffmpeg", every: time.Second, poll: 50 * time.Millisecond, logf: t.Logf}
 	want := selectedFrames(t, src)
 	if len(want) < 10 {
 		t.Fatalf("reference produced %d frames", len(want))
@@ -118,7 +120,7 @@ func TestFollowerShowsNewestFrameOfGrowingGNOMERecording(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	f.newest = func(string) (string, error) { return rec, nil }
+	f.current = func() string { return rec }
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); f.Run(ctx) }()
@@ -141,60 +143,144 @@ func TestFollowerShowsNewestFrameOfGrowingGNOMERecording(t *testing.T) {
 	}
 }
 
-func TestFollowerSwitchesSegmentsAndNeverGoesBack(t *testing.T) {
+func TestFollowerFollowsWhatIsAnnounced(t *testing.T) {
 	var mu sync.Mutex
-	listing := "a"
 	var started []string
+	running := 0
+	var rec currentRecording
 	f := &frameFollower{
-		poll: 10 * time.Millisecond, logf: t.Logf,
-		newest: func(string) (string, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			if listing == "" {
-				return "", errors.New("no video files")
-			}
-			return listing, nil
-		},
+		poll: 5 * time.Millisecond, logf: t.Logf, current: rec.Path,
 		follow: func(ctx context.Context, path string) {
 			mu.Lock()
 			started = append(started, path)
+			running++
 			mu.Unlock()
 			<-ctx.Done()
+			mu.Lock()
+			running--
+			mu.Unlock()
 		},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); f.Run(ctx) }()
-	// a; then b starts (segment change); a gets its final write and is
-	// newest again for a moment; then c; then the directory is unreadable.
-	for _, l := range []string{"a", "b", "a", "b", "c", "", "c"} {
-		mu.Lock()
-		listing = l
-		mu.Unlock()
-		time.Sleep(50 * time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
+	for i, p := range []string{"", "a", "b", "c"} {
+		if p != "" {
+			rec.Set(p)
+		}
+		waitUntil(t, "the follower of "+p, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(started) == i && running == min(i, 1)
+		})
 	}
 	cancel()
 	<-done
-	if got := strings.Join(started, ","); got != "a,b,c" {
-		t.Fatalf("followed %s, want a,b,c", got)
+	if got := strings.Join(started, ","); got != "a,b,c" || running != 0 {
+		t.Fatalf("followed %s, %d still running", got, running)
 	}
 }
 
-// A recording that starts on a still screen has few frames far apart, from
-// which ffmpeg guesses a frame rate that is too low for the later ones.
-func TestFollowerKeepsGoingAfterAStillStart(t *testing.T) {
+// TestNoOldRecordingIsShown is the regression test for the picture of an
+// earlier login being shown, and saved by others, as live: recordings that
+// snoopy did not start are never opened, however new they look. It runs the
+// whole path from the record loop to the image cache and the frame hub.
+func TestNoOldRecordingIsShown(t *testing.T) {
+	requireMedia(t)
+	logs := captureLog(t)
 	dir := t.TempDir()
-	rec := filepath.Join(dir, "rec.mp4")
-	times := "eq(N,1)*7.9+eq(N,2)*8.95+eq(N,3)*10+eq(N,4)*11.02+eq(N,5)*12.05"
-	ff(t, "-f", "lavfi", "-i", "testsrc=s=320x240:r=1", "-frames:v", "6",
-		"-vf", "settb=1/1000,setpts='("+times+")/TB'", "-fps_mode", "passthrough", "-enc_time_base", "1:1000",
-		"-c:v", "libx264", "-bf", "0", "-g", "1", "-video_track_timescale", "1000", "-movflags", "frag_keyframe+empty_moov", rec)
-	f := &frameFollower{dir: dir, ffmpeg: "ffmpeg", every: time.Second, poll: 20 * time.Millisecond, logf: t.Logf}
-	ctx, cancel := context.WithCancel(t.Context())
+	src := filepath.Join(t.TempDir(), "source.webm")
+	gnomeLikeWebM(t, src, 12)
+	video, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string, mod time.Time) {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, video, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Written later than anything that follows, as after a clock change.
+	write("old.webm", time.Now().Add(time.Hour))
+
+	cache, err := newImageCache(t.TempDir(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := newFrameHub()
+	sent, unsubscribe := hub.Subscribe()
+	defer unsubscribe()
+	// snoopy-camera, which would save an old picture as new video.
+	socket := filepath.Join(t.TempDir(), "frames.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	var connected, pictures atomic.Int32
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		connected.Add(1)
+		for {
+			if _, err := frames.Read(conn); err != nil {
+				return
+			}
+			pictures.Add(1)
+		}
+	}()
+	var rec currentRecording
+	a, b, _ := newFakePair()
+	answer := slowShell(t, a, b)
+	a.file, b.file = filepath.Join(dir, "a.webm"), filepath.Join(dir, "b.webm")
+
+	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	go func() { defer close(done); _ = f.decode(ctx, rec) }()
+	go func() {
+		defer close(done)
+		startScreenCaptureLoop(ctx, cache, newSSEBroadcaster(), hub, 20*time.Millisecond, rec.Path, func() bool { return false }, socket, nil)
+	}()
 	defer func() { cancel(); <-done }()
-	waitUntil(t, "every frame", func() bool { _, seq := f.Latest(); return seq >= 5 })
+	stop := runLoop(t, loopConfig{segment: 3 * time.Second, healthCheck: time.Hour, onRecording: rec.Set}, a, b)
+
+	waitFor(t, time.Second, "the request to record", func() bool { return attempts(a) == 1 })
+	time.Sleep(1500 * time.Millisecond) // more than one poll
+	if got := cache.getLatest(); got != "waiting.jpg" {
+		t.Errorf("image %s before the first recording", got)
+	}
+	select {
+	case <-sent:
+		t.Error("a frame was sent before the first recording")
+	default:
+	}
+
+	if c, n := connected.Load(), pictures.Load(); c != 1 || n != 0 {
+		t.Errorf("snoopy-camera: %d connections, %d pictures before the first recording", c, n)
+	}
+
+	write("a.webm", time.Now())
+	answer(nil)
+	waitUntil(t, "a picture", func() bool { return cache.getLatest() != "waiting.jpg" })
+	waitUntil(t, "a picture for snoopy-camera", func() bool { return pictures.Load() > 0 })
+	waitFor(t, 10*time.Second, "the next segment's request", func() bool { return attempts(b) == 1 })
+	write("b.webm", time.Now())
+	answer(nil)
+	waitFor(t, 10*time.Second, "the next segment", func() bool { return logs.count("Following b.webm") == 1 })
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if n := logs.count("Following"); n != 2 || logs.count("Following a.webm") != 1 {
+		t.Errorf("%d recordings followed, want a.webm and b.webm", n)
+	}
 }
 
 func testJPEG(t *testing.T, c color.Color) []byte {

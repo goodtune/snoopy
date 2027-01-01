@@ -629,6 +629,8 @@ func run(o options) error {
 
 	// Whether the session is locked, as the recording loop sees it.
 	var locked atomic.Bool
+	// The file it is writing. The live view shows nothing else.
+	var recording currentRecording
 
 	// Start screen capture loop for web streaming
 	// Check if ffmpeg is available
@@ -636,7 +638,7 @@ func run(o options) error {
 		log.Printf("Warning: ffmpeg not found in PATH - web streaming will show static waiting image")
 		log.Printf("Install ffmpeg to enable live screen streaming feature")
 	} else {
-		go startScreenCaptureLoop(ctx, imageCache, broadcaster, hub, o.imageInterval, o.outDir, locked.Load, o.cameraSocket, func() { saved.Mark(time.Now()) })
+		go startScreenCaptureLoop(ctx, imageCache, broadcaster, hub, o.imageInterval, recording.Path, locked.Load, o.cameraSocket, func() { saved.Mark(time.Now()) })
 	}
 
 	// Optional RTSP broadcast of the same frames. It never stops recording:
@@ -670,16 +672,17 @@ func run(o options) error {
 	// independent connections are used and alternated between: the next
 	// segment is started on the idle connection before the current one is
 	// stopped, giving overlapping coverage with no gap.
-	connA, err := dbus.ConnectSessionBus()
+	// Closing a connection also cancels a start that is still pending on it.
+	clientA, err := newDBusScreencaster()
 	if err != nil {
 		return fmt.Errorf("ConnectSessionBus: %w", err)
 	}
-	defer func() { _ = connA.Close() }()
-	connB, err := dbus.ConnectSessionBus()
+	defer func() { _ = clientA.Close() }()
+	clientB, err := newDBusScreencaster()
 	if err != nil {
 		return fmt.Errorf("ConnectSessionBus (second connection): %w", err)
 	}
-	defer func() { _ = connB.Close() }()
+	defer func() { _ = clientB.Close() }()
 
 	log.Printf("Starting screencast loop: out=%s segment=%s", o.outDir, o.segment)
 	log.Printf("HTTP server running on http://%s:%d", o.addr, o.port)
@@ -703,11 +706,13 @@ func run(o options) error {
 		segment:      o.segment,
 		pause:        o.pause,
 		healthCheck:  o.healthCheck,
-		retryDelay:   5 * time.Second,
+		retryDelay:   startRetryMin,
+		retryMax:     startRetryMax,
 		stallTimeout: o.stallTimeout,
 		events:       events,
 		onLocked:     locked.Store,
-	}, newDBusScreencaster(connA), newDBusScreencaster(connB))
+		onRecording:  recording.Set,
+	}, clientA, clientB)
 	if err != nil {
 		return err
 	}
@@ -718,12 +723,10 @@ func run(o options) error {
 	return nil
 }
 
-func startScreenCaptureLoop(ctx context.Context, cache *ImageCache, broadcaster *SSEBroadcaster, hub *frameHub, interval time.Duration, videoDir string, locked func() bool, cameraSocket string, onSaved func()) {
-	// Recordings from before, perhaps from the last login, are never shown.
-	newest := newerThanNow(videoDir)
+func startScreenCaptureLoop(ctx context.Context, cache *ImageCache, broadcaster *SSEBroadcaster, hub *frameHub, interval time.Duration, recording func() string, locked func() bool, cameraSocket string, onSaved func()) {
 	follower := &frameFollower{
-		dir: videoDir, ffmpeg: "ffmpeg", every: time.Second, poll: time.Second,
-		logf: log.Printf, newest: newest,
+		ffmpeg: "ffmpeg", every: time.Second, poll: time.Second,
+		logf: log.Printf, current: recording,
 	}
 	go follower.Run(ctx)
 	if cameraSocket != "" {
@@ -733,10 +736,10 @@ func startScreenCaptureLoop(ctx context.Context, cache *ImageCache, broadcaster 
 		}.Run(ctx)
 	}
 	monitor := &staleMonitor{
-		after:  staleAfter(interval),
-		frame:  follower.LastFrame,
-		newest: func() (string, error) { return newest(videoDir) },
-		stat:   os.Stat, locked: locked, logf: log.Printf,
+		after:   staleAfter(interval),
+		frame:   follower.LastFrame,
+		current: recording,
+		stat:    os.Stat, locked: locked, logf: log.Printf,
 	}
 	go monitor.run(ctx, staleCheckEvery)
 
@@ -765,66 +768,6 @@ func startScreenCaptureLoop(ctx context.Context, cache *ImageCache, broadcaster 
 		hub.Publish(jpegData)
 		log.Printf("Captured and broadcast image: %s", filename)
 	}
-}
-
-// newerThanNow returns a function that finds the recording written last, but
-// none of those that dir holds at this moment. It goes by the files and not by
-// their times, because the clock may be set in between.
-func newerThanNow(dir string) func(dir string) (string, error) {
-	old := map[string]os.FileInfo{}
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		if fi, err := e.Info(); err == nil {
-			old[e.Name()] = fi
-		}
-	}
-	return func(dir string) (string, error) {
-		return findMostRecentVideo(dir, func(fi os.FileInfo) bool {
-			o := old[fi.Name()]
-			return o != nil && os.SameFile(o, fi) && fi.Size() >= o.Size()
-		})
-	}
-}
-
-// findMostRecentVideo returns the recording in dir that was written last, without
-// those that skip (if not nil) reports.
-func findMostRecentVideo(dir string, skip func(os.FileInfo) bool) (string, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", err
-	}
-
-	var mostRecent string
-	var mostRecentTime time.Time
-
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-
-		name := entry.Name()
-		// Look for video files (mp4 or webm)
-		ext := filepath.Ext(name)
-		if ext != ".mp4" && ext != ".webm" {
-			continue
-		}
-
-		info, err := entry.Info()
-		if err != nil || skip != nil && skip(info) {
-			continue
-		}
-
-		if info.ModTime().After(mostRecentTime) {
-			mostRecentTime = info.ModTime()
-			mostRecent = filepath.Join(dir, name)
-		}
-	}
-
-	if mostRecent == "" {
-		return "", fmt.Errorf("no video files found in %s", dir)
-	}
-
-	return mostRecent, nil
 }
 
 // corsMiddleware adds CORS headers to allow web clients to access the API

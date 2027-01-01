@@ -387,8 +387,8 @@ func isVideo(name string) bool {
 	return ext == ".webm" || ext == ".mp4"
 }
 
-// newestSegment mirrors the recorder's findMostRecentVideo: the .webm/.mp4
-// regular file with the latest mtime directly inside dir.
+// newestSegment returns the .webm/.mp4 regular file with the latest mtime
+// directly inside dir, where the recorder puts its segments.
 func newestSegment(dir string) (string, os.FileInfo, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
