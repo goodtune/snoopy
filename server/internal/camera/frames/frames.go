@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"time"
 )
@@ -70,7 +71,10 @@ type Sender struct {
 	Latest func() ([]byte, uint64)
 	Every  time.Duration // how often Latest is checked
 	Retry  time.Duration // wait before connecting again
-	Logf   func(string, ...any)
+	Log    *slog.Logger
+	// OnConnected, if set, is told when the service is there and when it is
+	// not any more.
+	OnConnected func(bool)
 	// OnSaved, if set, is called for every Saved.
 	OnSaved func()
 }
@@ -83,22 +87,30 @@ func (s Sender) Run(ctx context.Context) {
 		conn, err := dialer.DialContext(ctx, "unix", s.Socket)
 		if err == nil {
 			reported = false
-			s.Logf("Sending pictures to snoopy-camera")
+			s.Log.Info("Sending pictures to snoopy-camera")
+			s.connected(true)
 			stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 			go s.answers(conn)
 			err = s.send(ctx, conn)
 			stop()
 			_ = conn.Close()
+			s.connected(false)
 		}
 		if ctx.Err() == nil && !reported {
 			reported = true
-			s.Logf("No connection to snoopy-camera, so nobody sees the live picture; recording goes on, and pictures are sent once the service is there: %v", err)
+			s.Log.Warn(fmt.Sprintf("No connection to snoopy-camera, so nobody sees the live picture; recording goes on, and pictures are sent once the service is there: %v", err))
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(s.Retry):
 		}
+	}
+}
+
+func (s Sender) connected(yes bool) {
+	if s.OnConnected != nil {
+		s.OnConnected(yes)
 	}
 }
 

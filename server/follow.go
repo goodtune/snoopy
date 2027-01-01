@@ -16,6 +16,9 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 )
 
 // frameFollower keeps the newest frame of the recording in progress.
@@ -52,7 +55,7 @@ type frameFollower struct {
 	// poll is how often to check for the next segment and how long the
 	// reader waits at the end of the file for more data.
 	poll time.Duration
-	logf func(string, ...any)
+	in   *instruments
 	// backoff is the first wait before a failed decoder is started again; it
 	// doubles up to a minute. Zero means 5 s.
 	backoff time.Duration
@@ -94,6 +97,7 @@ func (f *frameFollower) set(jpeg []byte) {
 	f.seq++
 	f.at = time.Now()
 	f.mu.Unlock()
+	f.in.framesDecoded.Add(context.Background(), 1)
 }
 
 // Run follows the current segment until ctx is done.
@@ -169,7 +173,8 @@ func (f *frameFollower) followFile(ctx context.Context, path string) {
 	if first <= 0 {
 		first = 5 * time.Second
 	}
-	f.logf("Following %s for the live view", filepath.Base(path))
+	file := recordingAttr(path)
+	f.in.log.Info(fmt.Sprintf("Following %s for the live view", filepath.Base(path)), file)
 	var (
 		backoff = first
 		shown   int // frames decoded from the start of this file so far
@@ -182,9 +187,13 @@ func (f *frameFollower) followFile(ctx context.Context, path string) {
 			return
 		}
 		if errors.Is(err, errReplaced) {
-			f.logf("%s was replaced, following the new file for the live view", filepath.Base(path))
+			f.in.decoderRestarts.Add(ctx, 1, restartReason("replaced"))
+			f.in.log.Info(fmt.Sprintf("%s was replaced, following the new file for the live view", filepath.Base(path)), file)
 			backoff, shown, same, resume = first, 0, 0, nil
 			continue
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			f.in.decoderRestarts.Add(ctx, 1, restartReason("failed"))
 		}
 		wait := backoff
 		switch {
@@ -201,19 +210,23 @@ func (f *frameFollower) followFile(ctx context.Context, path string) {
 			backoff = min(backoff*2, time.Minute)
 			switch {
 			case same < maxSameFailure:
-				f.logf("Live view decoder for %s stopped, restarting in %s: %v", filepath.Base(path), wait, err)
+				f.in.log.Warn(fmt.Sprintf("Live view decoder for %s stopped, restarting in %s: %v", filepath.Base(path), wait, err), file)
 			case same == maxSameFailure && isMP4(path):
-				f.logf("WARNING: live view decoder for %s keeps stopping after %d frames, continuing from the newest keyframe: %v", filepath.Base(path), shown, err)
+				f.in.log.Warn(fmt.Sprintf("WARNING: live view decoder for %s keeps stopping after %d frames, continuing from the newest keyframe: %v", filepath.Base(path), shown, err), file)
 				shown = 0 // counted from another start from now on
 				resume, wait, backoff = &mp4Resume{}, f.poll, first
 			case same == maxSameFailure:
-				f.logf("WARNING: live view decoder for %s keeps stopping after %d frames, the picture may stay as it is until the next recording: %v", filepath.Base(path), shown, err)
+				f.in.log.Warn(fmt.Sprintf("WARNING: live view decoder for %s keeps stopping after %d frames, the picture may stay as it is until the next recording: %v", filepath.Base(path), shown, err), file)
 			}
 		}
 		if waitPoll(ctx, wait) != nil {
 			return
 		}
 	}
+}
+
+func restartReason(why string) metric.AddOption {
+	return metric.WithAttributes(attribute.String("reason", why))
 }
 
 func isMP4(path string) bool {

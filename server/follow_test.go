@@ -103,7 +103,7 @@ func TestFollowerShowsNewestFrameOfGrowingGNOMERecording(t *testing.T) {
 	}
 	// The whole recording's selected frames; the follower must end on the
 	// last one, and pass through later ones as the file grows.
-	f := &frameFollower{ffmpeg: "ffmpeg", every: time.Second, poll: 50 * time.Millisecond, logf: t.Logf}
+	f := &frameFollower{ffmpeg: "ffmpeg", every: time.Second, poll: 50 * time.Millisecond, in: logTo(t.Logf)}
 	want := selectedFrames(t, src)
 	if len(want) < 10 {
 		t.Fatalf("reference produced %d frames", len(want))
@@ -149,7 +149,7 @@ func TestFollowerFollowsWhatIsAnnounced(t *testing.T) {
 	running := 0
 	var rec currentRecording
 	f := &frameFollower{
-		poll: 5 * time.Millisecond, logf: t.Logf, current: rec.Path,
+		poll: 5 * time.Millisecond, in: logTo(t.Logf), current: rec.Path,
 		follow: func(ctx context.Context, path string) {
 			mu.Lock()
 			started = append(started, path)
@@ -240,7 +240,7 @@ func TestNoOldRecordingIsShown(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		feedCamera(ctx, "ffmpeg", socket, rec.Path, func() bool { return false }, nil)
+		feedCamera(ctx, stdLog(), "ffmpeg", socket, rec.Path, func() bool { return false }, nil)
 	}()
 	defer func() { cancel(); <-done }()
 	stop := runLoop(t, loopConfig{segment: 3 * time.Second, healthCheck: time.Hour, onRecording: rec.Set}, a, b)

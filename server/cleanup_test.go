@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"snoopy/internal/telemetry"
 )
 
 func TestSavedLog(t *testing.T) {
@@ -51,7 +53,7 @@ func TestCleanerDeletesOnlyWhatIsSaved(t *testing.T) {
 	exists := func(n string) bool { _, err := os.Stat(path(n)); return err == nil }
 	saving := true
 	var l savedLog
-	c := &cleaner{dir: dir, covers: l.Covers, logf: t.Logf}
+	c := &cleaner{dir: dir, covers: l.Covers, log: telemetry.Logf(t.Logf)}
 	record := func(n string, d time.Duration) {
 		for end := now.Add(d); now.Before(end); now = now.Add(5 * time.Second) {
 			touch(n)

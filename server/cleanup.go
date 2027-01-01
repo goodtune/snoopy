@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -61,7 +63,7 @@ func (l *savedLog) Covers(from, to time.Time) bool {
 type cleaner struct {
 	dir     string
 	covers  func(from, to time.Time) bool
-	logf    func(string, ...any)
+	log     *slog.Logger
 	started map[string]time.Time // zero: there before the cleaner was
 }
 
@@ -131,9 +133,9 @@ func (c *cleaner) sweep(now time.Time, ended bool) {
 			continue
 		}
 		if err := os.Remove(r.path); err != nil {
-			c.logf("Could not delete %s, which snoopy-camera has saved: %v", filepath.Base(r.path), err)
+			c.log.Warn(fmt.Sprintf("Could not delete %s, which snoopy-camera has saved: %v", filepath.Base(r.path), err), recordingAttr(r.path))
 			continue
 		}
-		c.logf("Deleted %s: snoopy-camera has saved it", filepath.Base(r.path))
+		c.log.Info(fmt.Sprintf("Deleted %s: snoopy-camera has saved it", filepath.Base(r.path)), recordingAttr(r.path))
 	}
 }

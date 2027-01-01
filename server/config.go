@@ -223,7 +223,9 @@ type resolved struct {
 	showVersion bool
 	managed     bool
 	ignored     []string // user-supplied settings ignored in managed mode (names only)
-	warnings    []string
+	// telemetry has the OTEL_* settings of the managed file, in managed mode.
+	telemetry map[string]string
+	warnings  []string
 }
 
 // parseManagedSwitch parses the SNOOPY_MANAGED value.
@@ -247,6 +249,10 @@ func parseManagedSwitch(v string) (bool, error) {
 // Environment variables whose value differs from the file and flags given
 // on the command line are reported in ignored and have no effect; -version
 // and -help still work.
+//
+// The OTEL_* settings of mf are returned in telemetry: the OpenTelemetry SDK
+// reads the process's environment itself, so the caller has to replace it
+// (useManagedEnv).
 //
 // Settings from before 0.7.0 that no longer exist (removedFlags) are ignored
 // in either mode, whatever their value, with one warning that names them.
@@ -358,6 +364,12 @@ func resolveConfig(mf managedFile, lookupEnv func(string) (string, bool), args [
 			res.ignored = append(res.ignored, key)
 		})
 		sort.Strings(res.ignored)
+		res.telemetry = map[string]string{}
+		for k, v := range mf.values {
+			if strings.HasPrefix(k, telemetryPrefix) {
+				res.telemetry[k] = v
+			}
+		}
 	}
 
 	if err := env.err(); err != nil {
@@ -377,4 +389,48 @@ func resolveConfig(mf managedFile, lookupEnv func(string) (string, bool), args [
 	res.opts = o
 	res.managed = managed
 	return res, nil
+}
+
+// telemetryPrefix starts the names of OpenTelemetry's standard settings.
+const telemetryPrefix = "OTEL_"
+
+// managedTelemetryEnv returns how to change the environment environ so that
+// telemetry follows file, the OTEL_* settings of the managed file, and nothing
+// the user can set: not their OTEL_* variables, and not what would send the
+// telemetry through a proxy, trust another certificate or report another user
+// name. ignored names the user's OTEL_* settings that would have changed
+// something.
+func managedTelemetryEnv(file map[string]string, environ []string) (unset, ignored []string) {
+	for _, kv := range environ {
+		k, v, _ := strings.Cut(kv, "=")
+		switch strings.ToUpper(k) {
+		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "REQUEST_METHOD", "SSL_CERT_FILE", "SSL_CERT_DIR", "USER":
+			unset = append(unset, k)
+			continue
+		}
+		if !strings.HasPrefix(k, telemetryPrefix) {
+			continue
+		}
+		unset = append(unset, k)
+		// systemd loaded the managed file into the environment as well.
+		if fv, inFile := file[k]; strings.TrimSpace(v) != "" && (!inFile || strings.TrimSpace(fv) != strings.TrimSpace(v)) {
+			ignored = append(ignored, k)
+		}
+	}
+	sort.Strings(ignored)
+	return unset, ignored
+}
+
+// useManagedEnv applies managedTelemetryEnv to this process. It has to run
+// before anything reads the environment for telemetry, and before there are
+// other goroutines.
+func useManagedEnv(file map[string]string) (ignored []string) {
+	unset, ignored := managedTelemetryEnv(file, os.Environ())
+	for _, k := range unset {
+		_ = os.Unsetenv(k)
+	}
+	for k, v := range file {
+		_ = os.Setenv(k, v)
+	}
+	return ignored
 }

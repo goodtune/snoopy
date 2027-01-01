@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -98,7 +98,7 @@ func (d *dbusSessionEvents) Events() <-chan sessionEvent { return d.ch }
 // Each match rule names the well-known sender, so the bus only delivers the
 // signal when it comes from the current owner of that name: another
 // process in the session cannot fake a lock to pause recording.
-func newDBusSessionEvents(ctx context.Context) (*dbusSessionEvents, error) {
+func newDBusSessionEvents(ctx context.Context, log *slog.Logger) (*dbusSessionEvents, error) {
 	session, err := dbus.ConnectSessionBus()
 	if err != nil {
 		return nil, fmt.Errorf("connect session bus: %w", err)
@@ -123,7 +123,7 @@ func newDBusSessionEvents(ctx context.Context) (*dbusSessionEvents, error) {
 	cancel()
 	if err != nil {
 		// The shield may not be up yet; assume unlocked and rely on signals.
-		log.Printf("Session events: GetActive failed, assuming unlocked: %v", err)
+		log.Warn(fmt.Sprintf("Session events: GetActive failed, assuming unlocked: %v", err))
 		d.locked = false
 	}
 
@@ -140,7 +140,7 @@ func newDBusSessionEvents(ctx context.Context) (*dbusSessionEvents, error) {
 		}
 	}
 	if err != nil {
-		log.Printf("Session events: no resume notifications (system bus): %v", err)
+		log.Warn(fmt.Sprintf("Session events: no resume notifications (system bus): %v", err))
 	}
 
 	go func() {
@@ -157,7 +157,7 @@ func newDBusSessionEvents(ctx context.Context) (*dbusSessionEvents, error) {
 				return
 			case sig, ok = <-sessionSig:
 				if !ok {
-					log.Printf("Session events: session bus connection closed")
+					log.Warn("Session events: session bus connection closed")
 					return
 				}
 			case sig, ok = <-systemSig:
@@ -166,7 +166,7 @@ func newDBusSessionEvents(ctx context.Context) (*dbusSessionEvents, error) {
 					continue
 				}
 			}
-			ev, ok := translateSignal(sig)
+			ev, ok := translateSignal(sig, log)
 			if !ok {
 				continue
 			}
@@ -181,7 +181,7 @@ func newDBusSessionEvents(ctx context.Context) (*dbusSessionEvents, error) {
 }
 
 // translateSignal maps a D-Bus signal to a sessionEvent.
-func translateSignal(sig *dbus.Signal) (sessionEvent, bool) {
+func translateSignal(sig *dbus.Signal, log *slog.Logger) (sessionEvent, bool) {
 	switch sig.Name {
 	case screenSaverIface + ".ActiveChanged":
 		if len(sig.Body) == 1 {
@@ -194,7 +194,7 @@ func translateSignal(sig *dbus.Signal) (sessionEvent, bool) {
 		}
 	case iface + ".Error":
 		if len(sig.Body) == 2 {
-			log.Printf("GNOME Shell screencast error: %v: %v", sig.Body[0], sig.Body[1])
+			log.Warn(fmt.Sprintf("GNOME Shell screencast error: %v: %v", sig.Body[0], sig.Body[1]))
 		}
 		return evScreencastError, true
 	case login1ManagerIfce + ".PrepareForSleep":

@@ -26,6 +26,7 @@ import (
 	"snoopy/internal/attest/logind"
 	"snoopy/internal/camera/frames"
 	"snoopy/internal/digest"
+	"snoopy/internal/telemetry"
 )
 
 func envOf(m map[string]string) func(string) (string, bool) {
@@ -332,7 +333,7 @@ func TestTwoRecorders(t *testing.T) {
 		uid.Store(u)
 		d := desks[u]
 		go frames.Sender{
-			Socket: path, Every: time.Millisecond, Retry: 10 * time.Millisecond, Logf: t.Logf,
+			Socket: path, Every: time.Millisecond, Retry: 10 * time.Millisecond, Log: telemetry.Logf(t.Logf),
 			Latest: func() ([]byte, uint64) { return d.shot, d.seq.Load() },
 		}.Run(ctx)
 		record(u)
@@ -463,7 +464,7 @@ func TestCamera(t *testing.T) {
 	saved := make(chan struct{}, 100)
 	go frames.Sender{
 		OnSaved: func() { saved <- struct{}{} },
-		Socket:  cfg.Socket, Every: 100 * time.Millisecond, Retry: 100 * time.Millisecond, Logf: t.Logf,
+		Socket:  cfg.Socket, Every: 100 * time.Millisecond, Retry: 100 * time.Millisecond, Log: telemetry.Logf(t.Logf),
 		Latest: func() ([]byte, uint64) { return shot, uint64(time.Now().UnixMilli() / 500) }, //nolint:gosec // positive
 	}.Run(ctx)
 

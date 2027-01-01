@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -383,7 +384,7 @@ func TestTranslateSignal(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ok := translateSignal(tt.sig)
+			got, ok := translateSignal(tt.sig, slog.New(slog.DiscardHandler))
 			if got != tt.want || ok != tt.ok {
 				t.Errorf("translateSignal = %v, %v; want %v, %v", got, ok, tt.want, tt.ok)
 			}

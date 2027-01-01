@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"snoopy/internal/telemetry"
 )
 
 func TestReadRefusesWhatWriteDoesNotSend(t *testing.T) {
@@ -49,7 +51,7 @@ func TestSenderReconnects(t *testing.T) {
 	go func() {
 		defer close(done)
 		Sender{
-			Socket: path, Every: time.Millisecond, Retry: 10 * time.Millisecond, Logf: logf,
+			Socket: path, Every: time.Millisecond, Retry: 10 * time.Millisecond, Log: telemetry.Logf(logf),
 			Latest: func() ([]byte, uint64) { seq++; return []byte("picture"), seq },
 		}.Run(ctx)
 	}()
