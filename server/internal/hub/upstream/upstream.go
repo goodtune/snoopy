@@ -372,7 +372,7 @@ func (m *Manager) loop(ctx context.Context, id string, st *state) {
 // stream reads one SSE connection until it ends; got reports whether any
 // event arrived.
 func (m *Manager) stream(ctx context.Context, svc registry.Service, st *state) (got bool, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+svc.DialAddr()+"/sse/image", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, svc.URL("/sse/image"), nil)
 	if err != nil {
 		return false, err
 	}
@@ -477,7 +477,7 @@ func (m *Manager) Image(ctx context.Context, id, file string) ([]byte, error) {
 func (m *Manager) fetch(ctx context.Context, svc registry.Service, file string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, imageFetchTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+svc.DialAddr()+"/images/"+file, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, svc.URL("/images/"+file), nil)
 	if err != nil {
 		return nil, err
 	}

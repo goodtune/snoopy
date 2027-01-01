@@ -17,10 +17,9 @@ After=graphical-session.target
 # 0 by itself in a greeter session; to skip one here as well, add a drop-in
 # with e.g. ConditionGroup=!sddm (systemctl --global edit snoopy.service).
 ConditionGroup=!gdm
-# Allow up to 10 restarts in 5 minutes so a flapping session bus does not
-# permanently trip the start limit.
-StartLimitIntervalSec=300
-StartLimitBurst=10
+# Never give up: after a start limit nothing would be recorded until someone
+# starts the unit by hand.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -41,6 +40,8 @@ ExecStart=/usr/bin/snoopy
 # process (recording resumes on unlock) and do not need a restart.
 Restart=on-failure
 RestartSec=10
+# Invalid settings: another start would not help.
+RestartPreventExitStatus=2
 
 [Install]
 WantedBy=graphical-session.target

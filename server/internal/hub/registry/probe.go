@@ -121,7 +121,7 @@ func (p *Prober) get(ctx context.Context, s Service, path string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+s.DialAddr()+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL(path), nil)
 	if err != nil {
 		return err
 	}

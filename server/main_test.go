@@ -74,7 +74,7 @@ func TestFindMostRecentVideo(t *testing.T) {
 				}
 			}
 
-			got, err := findMostRecentVideo(dir)
+			got, err := findMostRecentVideo(dir, nil)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatalf("expected error, got %q", got)
@@ -91,7 +91,7 @@ func TestFindMostRecentVideo(t *testing.T) {
 	}
 
 	t.Run("missing dir", func(t *testing.T) {
-		if _, err := findMostRecentVideo(filepath.Join(t.TempDir(), "nope")); err == nil {
+		if _, err := findMostRecentVideo(filepath.Join(t.TempDir(), "nope"), nil); err == nil {
 			t.Fatal("expected error for missing directory")
 		}
 	})
@@ -454,12 +454,17 @@ func TestRecordLoopConnectionLost(t *testing.T) {
 	}
 }
 
-func TestRecordLoopInitialStartFails(t *testing.T) {
+// Exiting would have systemd start snoopy again, and soon give up.
+func TestRecordLoopInitialStartFailsAndIsRetried(t *testing.T) {
 	a, b, _ := newFakePair()
-	a.setStartErr(errors.New("disabled"))
-	err := recordLoop(context.Background(), loopConfig{segment: time.Hour, healthCheck: time.Hour}, a, b)
-	if err == nil || errors.Is(err, errConnectionLost) {
-		t.Fatalf("err = %v, want non-connection start error", err)
+	a.setStartErr(errors.New("not ready"))
+	b.setStartErr(errors.New("not ready"))
+	stop := runLoop(t, loopConfig{segment: time.Hour, healthCheck: time.Hour, recoverDelay: time.Millisecond, retryDelay: 5 * time.Millisecond}, a, b)
+	waitFor(t, time.Second, "several attempts", func() bool { return a.startAttempts() >= 3 })
+	a.setStartErr(nil)
+	waitFor(t, time.Second, "recording", func() bool { return recordingCount(a, b) == 1 })
+	if err := stop(); err != nil {
+		t.Error(err)
 	}
 }
 

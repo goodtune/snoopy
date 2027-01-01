@@ -390,3 +390,11 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+func TestServiceURLEscapesZone(t *testing.T) {
+	s := Service{Addresses: []string{"fe80::1%eth0"}, Port: 8000}
+	u, err := url.Parse(s.URL("/sse/image"))
+	if err != nil || u.Host != s.DialAddr() || u.Path != "/sse/image" {
+		t.Errorf("%v, %v", u, err)
+	}
+}

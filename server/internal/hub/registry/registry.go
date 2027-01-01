@@ -61,6 +61,12 @@ func (s Service) DialAddr() string {
 	return net.JoinHostPort(host, strconv.Itoa(s.Port))
 }
 
+// URL is the address of path (which starts with a slash) at the service.
+func (s Service) URL(path string) string {
+	// The zone of an IPv6 link-local address (fe80::1%eth0) is escaped.
+	return "http://" + strings.Replace(s.DialAddr(), "%", "%25", 1) + path
+}
+
 // RTSPURL is the stream URL by host name (preferred: it works from the
 // viewer's machine on a LAN with mDNS), or by address if the host name is
 // not a valid DNS name. Empty if the service exports no stream.

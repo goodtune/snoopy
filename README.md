@@ -169,7 +169,8 @@ slowly, so an occasional extra segment on an idle desktop is expected.
 **Live view.** GNOME Shell records MP4 (H.264) or WebM (VP8), whichever works
 on the machine. With `ffmpeg` installed the server decodes the newest segment
 while it is being written, and starts again if GNOME deletes the file and
-creates it anew under the same name.
+creates it anew under the same name. Recordings from before snoopy started, for
+example from the last login, are never shown.
 
 ### Exit status and restarts
 
@@ -179,7 +180,7 @@ on invalid flags or `SNOOPY_*` values. The server always stops the active
 screencast and withdraws its mDNS record before exiting. A periodic health
 check (`org.freedesktop.DBus.Peer.Ping`) notices a lost session bus; the
 server then exits with status 1 and `Restart=on-failure` starts a fresh
-instance (up to 10 restarts in 5 minutes).
+instance, as often as it takes. After exit status 2 it does not.
 
 In a display manager's greeter session snoopy logs `Not recording: this is a
 display-manager greeter session` and exits 0, so the unit ends up inactive
@@ -194,8 +195,10 @@ with `Saving to disk is disabled` (the `org.gnome.desktop.lockdown
 disable-save-to-disk` setting), snoopy does not exit: it logs once, keeps
 its web page and stream up (showing the waiting image or the last recorded
 frame, as while locked), retries every minute and logs again when recording
-starts. Any other failure of the first recording exits with
-status 1.
+starts. Any other failure to start recording is retried in the process, with
+the web page up. After a login GNOME Shell can take minutes to answer while the
+disk is busy; snoopy then waits for that answer instead of asking again, and
+exits with status 1 only when there is none after 15 minutes.
 
 ## Configuration
 

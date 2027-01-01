@@ -392,7 +392,7 @@ func (f *frameFollower) frames() int { _, seq := f.Latest(); return int(seq) }
 // it stops promptly and leaves no process behind.
 func follow(t *testing.T, dir string, logf func(string, ...any)) *frameFollower {
 	t.Helper()
-	f := &frameFollower{dir: dir, ffmpeg: "ffmpeg", every: time.Second, poll: 20 * time.Millisecond, logf: logf, newest: findMostRecentVideo}
+	f := &frameFollower{dir: dir, ffmpeg: "ffmpeg", every: time.Second, poll: 20 * time.Millisecond, logf: logf, newest: func(dir string) (string, error) { return findMostRecentVideo(dir, nil) }}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); f.Run(ctx) }()

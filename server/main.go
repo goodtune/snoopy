@@ -719,9 +719,11 @@ func run(o options) error {
 }
 
 func startScreenCaptureLoop(ctx context.Context, cache *ImageCache, broadcaster *SSEBroadcaster, hub *frameHub, interval time.Duration, videoDir string, locked func() bool, cameraSocket string, onSaved func()) {
+	// Recordings from before, perhaps from the last login, are never shown.
+	newest := newerThanNow(videoDir)
 	follower := &frameFollower{
 		dir: videoDir, ffmpeg: "ffmpeg", every: time.Second, poll: time.Second,
-		logf: log.Printf, newest: findMostRecentVideo,
+		logf: log.Printf, newest: newest,
 	}
 	go follower.Run(ctx)
 	if cameraSocket != "" {
@@ -733,7 +735,7 @@ func startScreenCaptureLoop(ctx context.Context, cache *ImageCache, broadcaster 
 	monitor := &staleMonitor{
 		after:  staleAfter(interval),
 		frame:  follower.LastFrame,
-		newest: func() (string, error) { return findMostRecentVideo(videoDir) },
+		newest: func() (string, error) { return newest(videoDir) },
 		stat:   os.Stat, locked: locked, logf: log.Printf,
 	}
 	go monitor.run(ctx, staleCheckEvery)
@@ -765,7 +767,28 @@ func startScreenCaptureLoop(ctx context.Context, cache *ImageCache, broadcaster 
 	}
 }
 
-func findMostRecentVideo(dir string) (string, error) {
+// newerThanNow returns a function that finds the recording written last, but
+// none of those that dir holds at this moment. It goes by the files and not by
+// their times, because the clock may be set in between.
+func newerThanNow(dir string) func(dir string) (string, error) {
+	old := map[string]os.FileInfo{}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if fi, err := e.Info(); err == nil {
+			old[e.Name()] = fi
+		}
+	}
+	return func(dir string) (string, error) {
+		return findMostRecentVideo(dir, func(fi os.FileInfo) bool {
+			o := old[fi.Name()]
+			return o != nil && os.SameFile(o, fi) && fi.Size() >= o.Size()
+		})
+	}
+}
+
+// findMostRecentVideo returns the recording in dir that was written last, without
+// those that skip (if not nil) reports.
+func findMostRecentVideo(dir string, skip func(os.FileInfo) bool) (string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return "", err
@@ -787,7 +810,7 @@ func findMostRecentVideo(dir string) (string, error) {
 		}
 
 		info, err := entry.Info()
-		if err != nil {
+		if err != nil || skip != nil && skip(info) {
 			continue
 		}
 
