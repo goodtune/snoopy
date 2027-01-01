@@ -58,6 +58,14 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: go test
         run: go test -race -count=1 ./...
+      # The code behind the onnx tag (activity classification), with the
+      # library that is packaged and a model that the test makes itself.
+      - name: go vet and test with ONNX Runtime
+        run: |
+          ../scripts/fetch-onnxruntime.sh amd64
+          export SNOOPY_TEST_ACTIVITY_LIBRARY="$(realpath ../build/onnxruntime/amd64/libonnxruntime.so)"
+          go vet -tags onnx ./...
+          go test -race -count=1 -tags onnx ./internal/camera/...
 
   systemtest:
     name: system test
@@ -97,6 +105,9 @@ jobs:
         with:
           version: v2.15
           working-directory: server
+      - name: golangci-lint with the onnx tag
+        working-directory: server
+        run: golangci-lint run --build-tags onnx ./internal/camera/... ./cmd/snoopy-camera
 
   vulncheck:
     name: govulncheck
@@ -113,7 +124,7 @@ jobs:
           go-version: stable
           cache-dependency-path: server/go.sum
       - name: govulncheck
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest -tags onnx ./...
 
   goreleaser-snapshot:
     name: goreleaser snapshot
@@ -127,6 +138,8 @@ jobs:
         with:
           go-version: stable
           cache-dependency-path: server/go.sum
+      - name: install the compilers for snoopy-camera
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc libc6-dev gcc-aarch64-linux-gnu libc6-dev-arm64-cross
       - name: goreleaser check
         uses: goreleaser/goreleaser-action@v7
         with:

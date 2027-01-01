@@ -30,6 +30,8 @@ jobs:
         with:
           go-version: stable
           cache-dependency-path: server/go.sum
+      - name: install the compilers for snoopy-camera
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc libc6-dev gcc-aarch64-linux-gnu libc6-dev-arm64-cross
       - uses: goreleaser/goreleaser-action@v7
         with:
           distribution: goreleaser

@@ -7,6 +7,12 @@
   "postUpdateOptions": ["gomodTidy"],
   "packageRules": [
     {
+      "description": "From v1.33 on it needs ONNX Runtime 1.29 or later, whose official Linux builds report to Microsoft by default. Goes with the version in scripts/fetch-onnxruntime.sh",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["github.com/yalue/onnxruntime_go"],
+      "allowedVersions": "<1.33.0"
+    },
+    {
       "description": "Group golang.org/x modules",
       "matchManagers": ["gomod"],
       "matchPackageNames": ["golang.org/x/**"],
