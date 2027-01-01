@@ -88,8 +88,9 @@ right is for you to decide; the camera never goes to the next one by itself:
 | `local` | A [small model](#the-model) on this computer | No |
 | `remote` | A large model [somewhere else](#use-a-remote-model), and the local one if that fails | **Yes: the whole screen** |
 
-Start with `local` if a trend is all you need. `remote` uses a model that
-can also read what is on the screen, but it costs money, and whoever runs it gets to see everything that the person at the computer sees.
+Start with `local` if a trend is all you need. `remote` uses a model that can
+also read what is on the screen, but it costs money, and whoever runs it gets to
+see everything that the person at the computer sees.
 No picture, and no description of one, is ever written to the log. `1`, `true`
 and `yes` mean `local`, and `0`, `false` and `no` mean `off`, as in version 0.7.0.
 
