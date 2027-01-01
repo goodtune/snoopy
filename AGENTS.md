@@ -189,7 +189,10 @@ CI mirrors these commands; keep them passing locally before pushing.
 - **Loopback by default**: `-addr` defaults to `127.0.0.1`. `shouldAdvertise`
   skips the Avahi advertisement for loopback binds (`127.0.0.0/8`, `::1`,
   `localhost`); exposing on the LAN is `SNOOPY_ADDR=0.0.0.0` in a conf file.
-- **Live view** (`server/follow.go`): the recording is WebM or MP4 depending
+- **Live view** (`server/follow.go`): the record loop names the file to
+  follow (`loopConfig.onRecording`, `currentRecording`). Never look for the
+  newest file in the directory: it may be from an earlier login and would be
+  shown and saved as live. The recording is WebM or MP4 depending
   on GNOME's pipeline, so test both. GNOME may delete a segment and create it
   again under the same name: identity is `os.SameFile`, never the path. Its
   MP4 (GStreamer `first-moov-then-finalise`) has each fragment's index
@@ -241,8 +244,7 @@ CI mirrors these commands; keep them passing locally before pushing.
   regular file, not group/world-writable, `1`/`true`/`yes`); the attestor
   re-checks the same file in `server/internal/attest/checks.go`
   (`managedSwitchOn`, `checkRecorder`), along with the default output dir
-  (`~/.cache/snoopy/video`), video extensions (`.webm`/`.mp4`, mirroring
-  `findMostRecentVideo`) and unit name (`snoopy.service`). Keep them in
+  (`~/.cache/snoopy/video`), video extensions (`.webm`/`.mp4`) and unit name (`snoopy.service`). Keep them in
   agreement; `TestParseManagedSwitchTable` and
   `TestManagedSwitchOnAgreesWithRecorder` pin the same truth table.
 - **Hub (`snoopy-hub`)**: discovery sits behind `discovery.Browser` (the

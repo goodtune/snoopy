@@ -194,6 +194,9 @@ type loopConfig struct {
 	// onLocked is told whether the session is locked, at the start and on
 	// every change; nil means nobody asks.
 	onLocked func(bool)
+	// onRecording is told the file of every recording that has started; nil
+	// means nobody asks.
+	onRecording func(path string)
 	// stat inspects the segment file; nil means os.Stat.
 	stat func(string) (os.FileInfo, error)
 	// lockdownRetry is the wait between attempts while saving to disk is
@@ -568,6 +571,9 @@ func (r *recorder) started(ctx context.Context, sc screencaster, file string) {
 		log.Printf("Started recording: %s", file)
 	}
 	r.active, r.spare, r.file = sc, r.other(sc), file
+	if r.cfg.onRecording != nil {
+		r.cfg.onRecording(file)
+	}
 	r.retries, r.quick, r.failing, r.lockdown = 0, false, time.Time{}, false
 	r.lastSize, r.lastMod, r.lastChange = -1, time.Time{}, time.Now()
 	if prev != nil {

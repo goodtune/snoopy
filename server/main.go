@@ -611,6 +611,8 @@ func run(o options) error {
 
 	// Whether the session is locked, as the recording loop sees it.
 	var locked atomic.Bool
+	// The file it is writing. The live view shows nothing else.
+	var recording currentRecording
 
 	// Start screen capture loop for web streaming
 	// Check if ffmpeg is available
@@ -618,7 +620,7 @@ func run(o options) error {
 		log.Printf("Warning: ffmpeg not found in PATH - web streaming will show static waiting image")
 		log.Printf("Install ffmpeg to enable live screen streaming feature")
 	} else {
-		go startScreenCaptureLoop(ctx, imageCache, broadcaster, hub, o.imageInterval, o.outDir, locked.Load)
+		go startScreenCaptureLoop(ctx, imageCache, broadcaster, hub, o.imageInterval, recording.Path, locked.Load)
 	}
 
 	// Optional RTSP broadcast of the same frames. It never stops recording:
@@ -691,6 +693,7 @@ func run(o options) error {
 		stallTimeout: o.stallTimeout,
 		events:       events,
 		onLocked:     locked.Store,
+		onRecording:  recording.Set,
 	}, clientA, clientB)
 	if err != nil {
 		return err
@@ -702,17 +705,17 @@ func run(o options) error {
 	return nil
 }
 
-func startScreenCaptureLoop(ctx context.Context, cache *ImageCache, broadcaster *SSEBroadcaster, hub *frameHub, interval time.Duration, videoDir string, locked func() bool) {
+func startScreenCaptureLoop(ctx context.Context, cache *ImageCache, broadcaster *SSEBroadcaster, hub *frameHub, interval time.Duration, recording func() string, locked func() bool) {
 	follower := &frameFollower{
-		dir: videoDir, ffmpeg: "ffmpeg", every: time.Second, poll: time.Second,
-		logf: log.Printf, newest: findMostRecentVideo,
+		ffmpeg: "ffmpeg", every: time.Second, poll: time.Second,
+		logf: log.Printf, current: recording,
 	}
 	go follower.Run(ctx)
 	monitor := &staleMonitor{
-		after:  staleAfter(interval),
-		frame:  follower.LastFrame,
-		newest: func() (string, error) { return findMostRecentVideo(videoDir) },
-		stat:   os.Stat, locked: locked, logf: log.Printf,
+		after:   staleAfter(interval),
+		frame:   follower.LastFrame,
+		current: recording,
+		stat:    os.Stat, locked: locked, logf: log.Printf,
 	}
 	go monitor.run(ctx, staleCheckEvery)
 
@@ -741,45 +744,6 @@ func startScreenCaptureLoop(ctx context.Context, cache *ImageCache, broadcaster 
 		hub.Publish(jpegData)
 		log.Printf("Captured and broadcast image: %s", filename)
 	}
-}
-
-func findMostRecentVideo(dir string) (string, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", err
-	}
-
-	var mostRecent string
-	var mostRecentTime time.Time
-
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-
-		name := entry.Name()
-		// Look for video files (mp4 or webm)
-		ext := filepath.Ext(name)
-		if ext != ".mp4" && ext != ".webm" {
-			continue
-		}
-
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
-
-		if info.ModTime().After(mostRecentTime) {
-			mostRecentTime = info.ModTime()
-			mostRecent = filepath.Join(dir, name)
-		}
-	}
-
-	if mostRecent == "" {
-		return "", fmt.Errorf("no video files found in %s", dir)
-	}
-
-	return mostRecent, nil
 }
 
 // corsMiddleware adds CORS headers to allow web clients to access the API

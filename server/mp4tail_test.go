@@ -388,11 +388,11 @@ func writeLikeGNOME(f *os.File, fr fragment) error {
 
 func (f *frameFollower) frames() int { _, seq := f.Latest(); return int(seq) }
 
-// follow runs a follower over dir and checks, at the end of the test, that
+// follow runs a follower over path and checks, at the end of the test, that
 // it stops promptly and leaves no process behind.
-func follow(t *testing.T, dir string, logf func(string, ...any)) *frameFollower {
+func follow(t *testing.T, path string, logf func(string, ...any)) *frameFollower {
 	t.Helper()
-	f := &frameFollower{dir: dir, ffmpeg: "ffmpeg", every: time.Second, poll: 20 * time.Millisecond, logf: logf, newest: findMostRecentVideo}
+	f := &frameFollower{ffmpeg: "ffmpeg", every: time.Second, poll: 20 * time.Millisecond, logf: logf, current: func() string { return path }}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); f.Run(ctx) }()
@@ -488,7 +488,7 @@ func TestFollowerReadsGrowingGNOMEMP4ToTheEnd(t *testing.T) {
 	if _, err := rec.Write(head); err != nil {
 		t.Fatal(err)
 	}
-	f := follow(t, dir, t.Logf)
+	f := follow(t, rec.Name(), t.Logf)
 	for i, fr := range frags {
 		if err := writeLikeGNOME(rec, fr); err != nil {
 			t.Fatal(err)
@@ -526,7 +526,7 @@ func TestFollowerFollowsFFmpegWriting(t *testing.T) {
 			exited := make(chan error, 1)
 			go func() { exited <- cmd.Wait() }()
 			t.Cleanup(func() { _ = cmd.Process.Kill() })
-			f := follow(t, dir, t.Logf)
+			f := follow(t, filepath.Join(dir, name), t.Logf)
 
 			waitUntil(t, "frames while the file grows", func() bool { return f.frames() >= seconds/4 })
 			select {
@@ -579,16 +579,6 @@ func TestFollowerReopensReplacedRecording(t *testing.T) {
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			// An older recording must not capture the follower while the
-			// newest one is missing.
-			older := filepath.Join(dir, "older.mp4")
-			if err := os.WriteFile(older, wholeFile(head, frags[:3]), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			past := time.Now().Add(-time.Hour)
-			if err := os.Chtimes(older, past, past); err != nil {
-				t.Fatal(err)
-			}
 			path := filepath.Join(dir, "rec.mp4")
 			// Like GNOME, keep the first file open: its descriptor outlives it.
 			w, err := os.Create(path)
@@ -601,7 +591,7 @@ func TestFollowerReopensReplacedRecording(t *testing.T) {
 			}
 			var mu sync.Mutex
 			var log []string
-			f := follow(t, dir, func(format string, a ...any) {
+			f := follow(t, path, func(format string, a ...any) {
 				mu.Lock()
 				defer mu.Unlock()
 				log = append(log, fmt.Sprintf(format, a...))
@@ -657,7 +647,7 @@ func TestFollowerWithGStreamer(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
-			f := follow(t, dir, t.Logf)
+			f := follow(t, filepath.Join(dir, "rec.mp4"), t.Logf)
 			waitUntil(t, "12 s of frames", func() bool { return f.frames() >= 12 })
 		})
 	}

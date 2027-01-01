@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -33,25 +34,28 @@ import (
 // tailMP4), and writes at most one JPEG per second of
 // recording (GNOME's pipewiresrc resends the last frame every second on a
 // static screen, so the final state after a change is always emitted). The
-// capture loop publishes the newest one. When a newer segment appears the
-// follower moves to it and never goes back to a segment it left: during
-// the overlap at a segment change the old file still gets its last writes.
+// capture loop publishes the newest one.
+//
+// Which file to follow comes from the record loop (currentRecording), never
+// from looking in the directory: the newest file there may be from an earlier
+// login, and would be shown, streamed and saved as if it were live. Until this
+// process has recorded something there is no frame at all.
 //
 // A path is not enough to identify a segment: when GNOME's first pipeline
 // fails, it deletes the file and creates it again under the same name a few
 // seconds later. The decoder is therefore restarted when the file at the
 // path is no longer the one it has open.
 type frameFollower struct {
-	dir    string
 	ffmpeg string
 	// every is the minimum recording time between emitted frames.
 	every time.Duration
-	// poll is how often the directory is checked for a newer segment and
-	// how long the reader waits at the end of the file for more data.
+	// poll is how often to check for the next segment and how long the
+	// reader waits at the end of the file for more data.
 	poll time.Duration
 	logf func(string, ...any)
-	// newest returns the most recent recording in dir (findMostRecentVideo).
-	newest func(dir string) (string, error)
+	// current returns the recording in progress, or the last one, and "" if
+	// this process has not started any (currentRecording.Path).
+	current func() string
 	// follow decodes one segment until its context is done; nil means
 	// followFile (replaceable in tests).
 	follow func(ctx context.Context, path string)
@@ -89,15 +93,13 @@ func (f *frameFollower) set(jpeg []byte) {
 	f.mu.Unlock()
 }
 
-// Run follows the newest segment until ctx is done.
+// Run follows the current segment until ctx is done.
 func (f *frameFollower) Run(ctx context.Context) {
 	var (
-		current string
-		stop    context.CancelFunc
-		done    chan struct{}
+		following string
+		stop      context.CancelFunc
+		done      chan struct{}
 	)
-	retired := map[string]bool{}
-	var modified time.Time // of current, when last seen
 	defer func() {
 		if stop != nil {
 			stop()
@@ -107,16 +109,12 @@ func (f *frameFollower) Run(ctx context.Context) {
 	t := time.NewTicker(f.poll)
 	defer t.Stop()
 	for {
-		if fi, err := os.Stat(current); err == nil {
-			modified = fi.ModTime()
-		}
-		if p, err := f.newest(f.dir); err == nil && p != current && !retired[p] && !olderThan(p, modified) {
+		if p := f.current(); p != following {
 			if stop != nil {
 				stop()
 				<-done
-				retired[current] = true
 			}
-			current, modified = p, time.Time{}
+			following = p
 			fctx, cancel := context.WithCancel(ctx)
 			stop = cancel
 			done = make(chan struct{})
@@ -134,13 +132,18 @@ func (f *frameFollower) Run(ctx context.Context) {
 	}
 }
 
-// olderThan reports whether path was last written before t. The newest file is
-// older than the current one only while the current one is missing: deleted
-// and perhaps about to be created again. That is no reason to show an old
-// recording.
-func olderThan(path string, t time.Time) bool {
-	fi, err := os.Stat(path)
-	return err == nil && fi.ModTime().Before(t)
+// currentRecording tells the live view which file the record loop is writing.
+type currentRecording struct{ path atomic.Pointer[string] }
+
+// Set announces a recording that has started.
+func (c *currentRecording) Set(path string) { c.path.Store(&path) }
+
+// Path returns the recording announced last, or "" before the first.
+func (c *currentRecording) Path() string {
+	if p := c.path.Load(); p != nil {
+		return *p
+	}
+	return ""
 }
 
 // errReplaced ends a decoder whose file is no longer the one at its path.

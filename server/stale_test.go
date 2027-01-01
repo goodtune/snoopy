@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -24,12 +23,12 @@ type staleRig struct {
 func newStaleRig() *staleRig {
 	r := &staleRig{now: time.Unix(1_000_000, 0), path: "a.mp4", size: 1}
 	r.m = &staleMonitor{
-		after:  time.Minute,
-		frame:  func() (uint64, time.Time) { return r.seq, r.at },
-		newest: func() (string, error) { return r.path, nil },
-		stat:   func(string) (os.FileInfo, error) { return fakeInfo{size: r.size}, nil },
-		locked: func() bool { return r.locked },
-		logf:   func(f string, a ...any) { r.log = append(r.log, fmt.Sprintf(f, a...)) },
+		after:   time.Minute,
+		frame:   func() (uint64, time.Time) { return r.seq, r.at },
+		current: func() string { return r.path },
+		stat:    func(string) (os.FileInfo, error) { return fakeInfo{size: r.size}, nil },
+		locked:  func() bool { return r.locked },
+		logf:    func(f string, a ...any) { r.log = append(r.log, fmt.Sprintf(f, a...)) },
 	}
 	return r
 }
@@ -123,7 +122,7 @@ func TestStaleMonitorQuietCases(t *testing.T) {
 	})
 	t.Run("no recording", func(t *testing.T) {
 		r := newStaleRig()
-		r.m.newest = func() (string, error) { return "", errors.New("none") }
+		r.path = ""
 		r.pass(time.Hour, false, true)
 		r.expect(t)
 	})

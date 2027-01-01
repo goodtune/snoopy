@@ -170,9 +170,12 @@ when the screen was just unlocked or the machine resumed). Each such spell
 gets one log line, and another when recording starts.
 
 **Live view.** GNOME Shell records MP4 (H.264) or WebM (VP8), whichever works
-on the machine. With `ffmpeg` installed the server decodes the newest segment
-while it is being written, and starts again if GNOME deletes the file and
-creates it anew under the same name.
+on the machine. With `ffmpeg` installed the server decodes the segment it is
+recording while it is being written, and starts again if GNOME deletes the
+file and creates it anew under the same name. Recordings from before the
+server started, for example from the last login, are never shown: until the
+first new one the web page, the image API and the RTSP stream have the waiting
+image.
 
 ### Exit status and restarts
 

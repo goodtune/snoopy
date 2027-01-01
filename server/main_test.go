@@ -16,89 +16,6 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
-func TestFindMostRecentVideo(t *testing.T) {
-	base := time.Now().Add(-time.Hour)
-	tests := []struct {
-		name    string
-		files   map[string]time.Duration // name -> mtime offset from base
-		dirs    []string
-		want    string
-		wantErr bool
-	}{
-		{
-			name:  "newest webm wins",
-			files: map[string]time.Duration{"a.webm": 0, "b.webm": 2 * time.Minute, "c.webm": time.Minute},
-			want:  "b.webm",
-		},
-		{
-			name:  "mp4 and webm both considered",
-			files: map[string]time.Duration{"a.webm": time.Minute, "b.mp4": 3 * time.Minute},
-			want:  "b.mp4",
-		},
-		{
-			name:  "other extensions ignored even if newer",
-			files: map[string]time.Duration{"a.webm": 0, "notes.txt": 10 * time.Minute, "x.jpg": 9 * time.Minute, "y.webm.part": 8 * time.Minute},
-			want:  "a.webm",
-		},
-		{
-			name:  "directories ignored",
-			files: map[string]time.Duration{"a.mp4": 0},
-			dirs:  []string{"dir.webm"},
-			want:  "a.mp4",
-		},
-		{
-			name:    "no videos",
-			files:   map[string]time.Duration{"readme.md": 0},
-			wantErr: true,
-		},
-		{
-			name:    "empty dir",
-			wantErr: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			for name, off := range tt.files {
-				p := filepath.Join(dir, name)
-				if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
-					t.Fatal(err)
-				}
-				mt := base.Add(off)
-				if err := os.Chtimes(p, mt, mt); err != nil {
-					t.Fatal(err)
-				}
-			}
-			for _, d := range tt.dirs {
-				if err := os.Mkdir(filepath.Join(dir, d), 0o755); err != nil {
-					t.Fatal(err)
-				}
-			}
-
-			got, err := findMostRecentVideo(dir)
-			if tt.wantErr {
-				if err == nil {
-					t.Fatalf("expected error, got %q", got)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if want := filepath.Join(dir, tt.want); got != want {
-				t.Errorf("got %q, want %q", got, want)
-			}
-		})
-	}
-
-	t.Run("missing dir", func(t *testing.T) {
-		if _, err := findMostRecentVideo(filepath.Join(t.TempDir(), "nope")); err == nil {
-			t.Fatal("expected error for missing directory")
-		}
-	})
-}
-
 func TestImageCachePrunesOldest(t *testing.T) {
 	dir := t.TempDir()
 	ic, err := newImageCache(dir, 2)
@@ -293,6 +210,7 @@ func TestServeIndexHTML(t *testing.T) {
 type fakeScreencaster struct {
 	mu        sync.Mutex
 	name      string
+	file      string // what Start returns; name.webm if empty
 	recording bool
 	starts    int // successful starts
 	attempts  int // all Start calls
@@ -344,6 +262,9 @@ func (f *fakeScreencaster) Start(string) (string, error) {
 	f.recording = true
 	f.starts++
 	f.event("start")
+	if f.file != "" {
+		return f.file, nil
+	}
 	return f.name + ".webm", nil
 }
 
