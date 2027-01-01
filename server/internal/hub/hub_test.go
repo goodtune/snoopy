@@ -389,6 +389,8 @@ func TestRunPlainHTTPWithStaticEntryAndAuth(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		return strings.Contains(string(b), `"online":true`)
 	})
+	online := `"alice" (` + host + `) is online`
+	waitFor(t, func() bool { return strings.Contains(r.logs.String(), online) }) // logged after the API has it
 	if resp.Header.Get("Strict-Transport-Security") != "" {
 		t.Fatal("HSTS in plain-http mode")
 	}
@@ -402,7 +404,7 @@ func TestRunPlainHTTPWithStaticEntryAndAuth(t *testing.T) {
 	if strings.Contains(logs, "anyone who can reach") {
 		t.Fatal("auth warning logged although credentials are set")
 	}
-	if !strings.Contains(logs, "plain HTTP") || !strings.Contains(logs, `"alice" (`+host+`) is online`) {
+	if !strings.Contains(logs, "plain HTTP") || !strings.Contains(logs, online) {
 		t.Fatalf("logs:\n%s", logs)
 	}
 }
