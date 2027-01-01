@@ -358,12 +358,10 @@ func TestRecordLoopLockedSuppressesStall(t *testing.T) {
 }
 
 func TestBackoff(t *testing.T) {
-	r := &recorder{cfg: loopConfig{recoverDelay: 500 * time.Millisecond, retryDelay: 5 * time.Second}}
-	want := []time.Duration{500 * time.Millisecond, 500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second, 5 * time.Second, 5 * time.Second}
-	for i, w := range want {
-		r.retries = i
-		if got := r.backoff(); got != w {
-			t.Errorf("retries=%d: backoff = %s, want %s", i, got, w)
+	r := &recorder{cfg: loopConfig{recoverDelay: 500 * time.Millisecond, retryDelay: startRetryMin, retryMax: startRetryMax}, quick: true}
+	for i, want := range []time.Duration{500 * time.Millisecond, 5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, time.Minute, time.Minute} {
+		if got := r.backoff(); got != want {
+			t.Errorf("attempt %d: backoff = %s, want %s", i, got, want)
 		}
 	}
 }

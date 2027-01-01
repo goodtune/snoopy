@@ -390,3 +390,43 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// A link-local address has a zone, which a URL must escape and a browser
+// must never see: it names an interface of the hub.
+func TestServiceURL(t *testing.T) {
+	for _, tt := range []struct {
+		addr, host string
+		dial, url  string
+		rtspIP     string
+	}{
+		{"192.0.2.7", "", "192.0.2.7:8900", "http://192.0.2.7:8900/sse/image", "rtsp://192.0.2.7:8554/"},
+		{"2001:db8::7", "", "[2001:db8::7]:8900", "http://[2001:db8::7]:8900/sse/image", "rtsp://[2001:db8::7]:8554/"},
+		{"fe80::1%eth0", "", "[fe80::1%eth0]:8900", "http://[fe80::1%25eth0]:8900/sse/image", ""},
+		{"fe80::1%br-lan.10", "", "[fe80::1%br-lan.10]:8900", "http://[fe80::1%25br-lan.10]:8900/sse/image", ""},
+		{"fe80::1%25", "", "[fe80::1%25]:8900", "http://[fe80::1%2525]:8900/sse/image", ""}, // zone "25"
+		{"", "desk.example", "desk.example:8900", "http://desk.example:8900/sse/image", ""},
+	} {
+		s := Service{Host: tt.host, Port: 8900, RTSPPort: 8554}
+		if tt.addr != "" {
+			s.Addresses = []string{tt.addr}
+		}
+		if got := s.DialAddr(); got != tt.dial {
+			t.Errorf("%s: DialAddr = %q, want %q", tt.addr, got, tt.dial)
+		}
+		if got := s.URL("/sse/image"); got != tt.url {
+			t.Errorf("%s: URL = %q, want %q", tt.addr, got, tt.url)
+		}
+		req, err := http.NewRequest(http.MethodGet, s.URL("/sse/image"), nil)
+		if err != nil {
+			t.Errorf("%s: %v", tt.addr, err)
+		} else if req.URL.Host != tt.dial || req.URL.Path != "/sse/image" {
+			t.Errorf("%s: the client dials %q for %q", tt.addr, req.URL.Host, req.URL.Path)
+		}
+		if got := s.RTSPURLIP(); got != tt.rtspIP {
+			t.Errorf("%s: RTSPURLIP = %q, want %q", tt.addr, got, tt.rtspIP)
+		}
+	}
+	if got := (Service{Host: "fe80::1%eth0", Addresses: []string{"fe80::1%eth0"}, RTSPPort: 8554}).RTSPURL(); got != "" {
+		t.Errorf("RTSPURL with a zone = %q", got)
+	}
+}

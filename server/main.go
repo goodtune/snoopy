@@ -328,14 +328,38 @@ func ipSuffixFromAddrs(addrs []net.Addr) string {
 	return ""
 }
 
+// withdraw removes the published entry group, if any.
+func (as *AvahiService) withdraw() {
+	if as.entryGroup == "" {
+		return
+	}
+	entryGroup := as.conn.Object(avahiDest, as.entryGroup)
+	entryGroup.Call(avahiEntryGroupIface+".Reset", 0)
+	entryGroup.Call(avahiEntryGroupIface+".Free", 0)
+	as.entryGroup = ""
+}
+
+// Update replaces the advertised services. The old entry group has to go
+// first: with it in place Avahi would see its own name as a collision. If the
+// new services cannot be registered the old ones are advertised again.
+func (as *AvahiService) Update(services []mdnsService) error {
+	as.withdraw()
+	old := as.services
+	as.services = services
+	err := as.advertise()
+	if err == nil {
+		return nil
+	}
+	as.services = old
+	if restoreErr := as.advertise(); restoreErr != nil {
+		return fmt.Errorf("%w (and the previous services are no longer advertised: %v)", err, restoreErr)
+	}
+	return err
+}
+
 // Close cleans up the Avahi service
 func (as *AvahiService) Close() error {
-	if as.entryGroup != "" {
-		entryGroup := as.conn.Object(avahiDest, as.entryGroup)
-		// Reset and free the entry group
-		entryGroup.Call(avahiEntryGroupIface+".Reset", 0)
-		entryGroup.Call(avahiEntryGroupIface+".Free", 0)
-	}
+	as.withdraw()
 	return as.conn.Close()
 }
 
@@ -585,57 +609,62 @@ func run(o options) error {
 		}
 	}()
 
+	// Whether the session is locked, as the recording loop sees it.
+	var locked atomic.Bool
+	// The file it is writing. The live view shows nothing else.
+	var recording currentRecording
+
 	// Start screen capture loop for web streaming
 	// Check if ffmpeg is available
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		log.Printf("Warning: ffmpeg not found in PATH - web streaming will show static waiting image")
 		log.Printf("Install ffmpeg to enable live screen streaming feature")
 	} else {
-		go startScreenCaptureLoop(ctx, imageCache, broadcaster, hub, o.imageInterval, o.outDir)
+		go startScreenCaptureLoop(ctx, imageCache, broadcaster, hub, o.imageInterval, recording.Path, locked.Load)
 	}
 
 	// Optional RTSP broadcast of the same frames. It never stops recording:
 	// any failure is logged and snoopy carries on without it.
-	rtspRunning := false
+	// A failure that may pass is retried in the background, and the mDNS
+	// advertisement is updated when the stream starts.
+	ad := &advertiser{
+		services: func(rtspRunning bool) []mdnsService {
+			return advertisedServices(buildVersion(), o.addr, o.port, rtspRunning, o.rtsp.addr, o.rtsp.port)
+		},
+		publish: publishAvahi,
+		named:   func(name string) { serviceName.Store(name) },
+	}
+	defer ad.Close() // after the starter below, which may be using it
 	if o.rtsp.enabled {
-		if streamer, err := startRTSPFromCache(ctx, o.rtsp, hub, imageCache); err != nil {
-			log.Printf("Warning: RTSP stream disabled: %v", err)
-		} else {
-			defer streamer.Close()
-			rtspRunning = true
-		}
+		starter := newRTSPStarter(ctx, func(ctx context.Context) (*rtspStreamer, error) {
+			return startRTSPFromCache(ctx, o.rtsp, hub, imageCache)
+		}, ad.RTSPStarted, rtspRetryMin, rtspRetryMax, log.Printf)
+		defer starter.Close()
+		starter.waitFirst(ctx, rtspStartGrace)
 	}
 
 	// Start Avahi service advertisement, unless only reachable locally.
 	if !shouldAdvertise(o.addr) {
 		log.Printf("mDNS: _snoopy._tcp not advertised: bound to loopback %s (set %s=0.0.0.0 to expose on the LAN)", o.addr, envName("addr"))
 	}
-	if services := advertisedServices(buildVersion(), o.addr, o.port, rtspRunning, o.rtsp.addr, o.rtsp.port); len(services) == 0 {
-		log.Printf("mDNS advertisement skipped: nothing reachable from the LAN")
-	} else if avahiService, err := newAvahiService(services); err != nil {
-		log.Printf("Warning: Failed to start Avahi service: %v", err)
-		log.Printf("Service will not be advertised via mDNS/Bonjour")
-	} else {
-		defer func() { _ = avahiService.Close() }()
-		serviceName.Store(avahiService.GetServiceName())
-		log.Printf("Avahi service started successfully")
-	}
+	ad.Start()
 
 	// Connect to the *session* bus (this must run in the logged-in user
 	// session). GNOME Shell allows one recording per DBus client, so two
 	// independent connections are used and alternated between: the next
 	// segment is started on the idle connection before the current one is
 	// stopped, giving overlapping coverage with no gap.
-	connA, err := dbus.ConnectSessionBus()
+	// Closing a connection also cancels a start that is still pending on it.
+	clientA, err := newDBusScreencaster()
 	if err != nil {
 		return fmt.Errorf("ConnectSessionBus: %w", err)
 	}
-	defer func() { _ = connA.Close() }()
-	connB, err := dbus.ConnectSessionBus()
+	defer func() { _ = clientA.Close() }()
+	clientB, err := newDBusScreencaster()
 	if err != nil {
 		return fmt.Errorf("ConnectSessionBus (second connection): %w", err)
 	}
-	defer func() { _ = connB.Close() }()
+	defer func() { _ = clientB.Close() }()
 
 	log.Printf("Starting screencast loop: out=%s segment=%s", o.outDir, o.segment)
 	log.Printf("HTTP server running on http://%s:%d", o.addr, o.port)
@@ -659,10 +688,13 @@ func run(o options) error {
 		segment:      o.segment,
 		pause:        o.pause,
 		healthCheck:  o.healthCheck,
-		retryDelay:   5 * time.Second,
+		retryDelay:   startRetryMin,
+		retryMax:     startRetryMax,
 		stallTimeout: o.stallTimeout,
 		events:       events,
-	}, newDBusScreencaster(connA), newDBusScreencaster(connB))
+		onLocked:     locked.Store,
+		onRecording:  recording.Set,
+	}, clientA, clientB)
 	if err != nil {
 		return err
 	}
@@ -673,12 +705,19 @@ func run(o options) error {
 	return nil
 }
 
-func startScreenCaptureLoop(ctx context.Context, cache *ImageCache, broadcaster *SSEBroadcaster, hub *frameHub, interval time.Duration, videoDir string) {
+func startScreenCaptureLoop(ctx context.Context, cache *ImageCache, broadcaster *SSEBroadcaster, hub *frameHub, interval time.Duration, recording func() string, locked func() bool) {
 	follower := &frameFollower{
-		dir: videoDir, ffmpeg: "ffmpeg", every: time.Second, poll: time.Second,
-		logf: log.Printf, newest: findMostRecentVideo,
+		ffmpeg: "ffmpeg", every: time.Second, poll: time.Second,
+		logf: log.Printf, current: recording,
 	}
 	go follower.Run(ctx)
+	monitor := &staleMonitor{
+		after:   staleAfter(interval),
+		frame:   follower.LastFrame,
+		current: recording,
+		stat:    os.Stat, locked: locked, logf: log.Printf,
+	}
+	go monitor.run(ctx, staleCheckEvery)
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -705,45 +744,6 @@ func startScreenCaptureLoop(ctx context.Context, cache *ImageCache, broadcaster 
 		hub.Publish(jpegData)
 		log.Printf("Captured and broadcast image: %s", filename)
 	}
-}
-
-func findMostRecentVideo(dir string) (string, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return "", err
-	}
-
-	var mostRecent string
-	var mostRecentTime time.Time
-
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-
-		name := entry.Name()
-		// Look for video files (mp4 or webm)
-		ext := filepath.Ext(name)
-		if ext != ".mp4" && ext != ".webm" {
-			continue
-		}
-
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
-
-		if info.ModTime().After(mostRecentTime) {
-			mostRecentTime = info.ModTime()
-			mostRecent = filepath.Join(dir, name)
-		}
-	}
-
-	if mostRecent == "" {
-		return "", fmt.Errorf("no video files found in %s", dir)
-	}
-
-	return mostRecent, nil
 }
 
 // corsMiddleware adds CORS headers to allow web clients to access the API

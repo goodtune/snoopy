@@ -155,10 +155,30 @@ every screencast and refuses new ones. The server follows
 `org.gnome.ScreenSaver.ActiveChanged`, the screencast `Error` signal and
 logind's `PrepareForSleep`: it waits while locked (also at startup) and
 starts a fresh segment as soon as the screen is unlocked or the machine
-resumes, retrying with a short backoff until the shell accepts it. As a
+resumes. As a
 fallback, a segment file that has not grown for `-stall-timeout` while
 unlocked is restarted (at most once per timeout); a static screen grows
 slowly, so an occasional extra segment on an idle desktop is expected.
+
+**Slow or refused starts.** After a login on a busy machine GNOME Shell can
+take minutes to start a recording. It works through requests one by one, also
+those nobody waits for any more, so the server sends one and waits for the
+answer, however late. After 2 minutes it logs that it is waiting; after 10 it
+drops the request by closing its D-Bus connection, and asks again. A refused
+start is retried after 5 seconds, doubling to 60 (once after half a second
+when the screen was just unlocked or the machine resumed). Each such spell
+gets one log line, and another when recording starts.
+
+**Live view.** GNOME Shell records MP4 (H.264) or WebM (VP8), whichever works
+on the machine. With `ffmpeg` installed the server decodes the segment it is
+recording while it is being written, and starts again if GNOME deletes the
+file and creates it anew under the same name. Recordings from before the
+server started, for example from the last login, are never shown: until the
+first new one the web page, the image API and the RTSP stream have the waiting
+image. If a part of an MP4 recording stops the decoder three times at the same
+frame, the server logs a warning and goes on from the newest keyframe. WebM
+recordings from GNOME have only one keyframe, so there the picture may have to
+wait for the next segment.
 
 ### Exit status and restarts
 
@@ -168,7 +188,8 @@ on invalid flags or `SNOOPY_*` values. The server always stops the active
 screencast and withdraws its mDNS record before exiting. A periodic health
 check (`org.freedesktop.DBus.Peer.Ping`) notices a lost session bus; the
 server then exits with status 1 and `Restart=on-failure` starts a fresh
-instance (up to 10 restarts in 5 minutes).
+instance after 10 seconds, with no limit on the number of restarts. Status 2
+is not restarted.
 
 In a display manager's greeter session snoopy logs `Not recording: this is a
 display-manager greeter session` and exits 0, so the unit ends up inactive
@@ -183,8 +204,9 @@ with `Saving to disk is disabled` (the `org.gnome.desktop.lockdown
 disable-save-to-disk` setting), snoopy does not exit: it logs once, keeps
 its web page and stream up (showing the waiting image or the last recorded
 frame, as while locked), retries every minute and logs again when recording
-starts. Any other failure of the first recording exits with
-status 1.
+starts. Any other failure to start a recording, the first one included, is
+retried as well (see [How recording works](#how-recording-works)) and is never
+a reason to exit.
 
 ## Configuration
 
@@ -275,8 +297,17 @@ desktop, or open `rtsp://<host>:8554/` (any path works) directly.
   itself): open `8554/tcp` (`sudo firewall-cmd --permanent
   --add-port=8554/tcp && sudo firewall-cmd --reload`). mDNS (`_rtsp._tcp`)
   needs Avahi and a non-loopback `SNOOPY_RTSP_ADDR`. Publishing is refused.
-- **Failures:** if ffmpeg, an encoder or the port is unavailable, Snoopy
-  logs why and keeps recording. A crashed encoder restarts with backoff.
+- **Failures:** never stop the recording. Without ffmpeg or a usable
+  encoder Snoopy logs why and leaves RTSP off. If ffmpeg does not answer in
+  time (a busy login) or the port is taken, it logs once and retries in the
+  background, after 5 s and then at growing intervals up to 5 minutes; the
+  mDNS records are updated when the stream starts. A crashed encoder restarts
+  with backoff.
+- **Stale picture:** the stream repeats the last frame, so it looks healthy
+  even if no new one arrives. Snoopy logs `WARNING: live view is stale` when
+  no frame was decoded for a minute (or five `-image-interval`s, if longer)
+  while the recording grows and the session is unlocked, and again when
+  frames resume.
 
 ## Supervised desktops: snoopy-attest
 

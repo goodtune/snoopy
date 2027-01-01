@@ -14,10 +14,14 @@ duplicate README content here.
 | Path | What lives there |
 | --- | --- |
 | `server/` | Go module root (`go.mod`, `main.go`, tests, `.golangci.yml`, all units and example configs); one module, three binaries |
-| `server/main.go` | `realMain`/`run`, Avahi advertisement (pure `advertisedServices`, `txtRecords`; one entry group), ffmpeg frame extraction (publishes each frame to a `frameHub`), image cache, HTTP handlers (`newHTTPHandler`) |
+| `server/main.go` | `realMain`/`run`, Avahi advertisement (pure `advertisedServices`, `txtRecords`; one entry group), capture loop (publishes the follower's newest frame to the page and a `frameHub`), image cache, HTTP handlers (`newHTTPHandler`) |
+| `server/follow.go` | `frameFollower`: one ffmpeg per segment decodes the growing recording for the live view; reopens a replaced file |
+| `server/mp4tail.go` | `tailRecording`/`tailMP4`: feeds a growing recording to that ffmpeg's pipe, with MP4 fragments put index first |
+| `server/stale.go` | `staleMonitor`: warns when the recording grows but the live picture does not change |
+| `server/rtspstart.go`, `server/advertise.go` | `rtspStarter` (RTSP start with retries in the background), `advertiser` (updates the mDNS records when RTSP starts late) |
 | `server/rtsp.go` | Optional RTSP stream: `rtspConfig`, `frameHub`, encoder selection (`parseEncoders`, `encoderCandidates`), `ffmpegArgs`, access-unit splitters, supervised encoder (`rtspStreamer.supervise`), gortsplib server handler |
 | `server/config.go` | Flags and their `SNOOPY_*` env defaults (`envDefaults`, incl. `bool`), managed mode (`loadManagedFile`, pure `resolveConfig`) |
-| `server/record.go` | Screencast loop (`recordLoop`, `rotate`, `screencaster`), restart/backoff and stall detection |
+| `server/record.go` | Screencast loop (`recordLoop`, `recorder.begin`/`answered`, `screencaster`), restart/backoff and stall detection |
 | `server/events.go` | Session events (`sessionEvents`): lock/unlock, resume, screencast `Error`, from D-Bus signals |
 | `server/greeter.go` | Session check at startup: greeter-only or text-only (`tty`) sessions mean exit 0 (pure `greeterOnly`/`textOnly`/`skipReason` over `userSessionSource`, backed by `internal/attest/logind`) |
 | `server/snoopy.service` | systemd **user** unit, installed to `/usr/lib/systemd/user/`; reads optional `EnvironmentFile`s `/etc/snoopy/snoopy.conf` and `%h/.config/snoopy/snoopy.conf` |
@@ -88,20 +92,30 @@ CI mirrors these commands; keep them passing locally before pushing.
 - **Docs follow code.** When you add or change a flag, env var, endpoint,
   mDNS TXT record, file location or package contents, update `README.md` in
   the same change (configuration table, API table, install steps).
-- **Segment rotation** (`recordLoop`/`rotate` in `server/record.go`): GNOME
+- **Segment rotation** (`recordLoop` in `server/record.go`): GNOME
   Shell refuses a second screencast from the same D-Bus client, so the server
   holds two session-bus connections and starts the next segment on the idle
-  one before stopping the current one (overlap, no gap). If that start fails
-  it falls back to stop, `-pause`, start on the same connection. The loop is
+  one before stopping the current one (overlap, no gap). If that start is
+  refused it falls back to stop, `-pause`, start on the same connection; while
+  it is only slow, the current recording goes on. The loop is
   tested through the `screencaster` interface with fakes; keep it that way
   rather than requiring a live GNOME session.
+- **One start request at a time**: every start goes through
+  `recorder.begin`, which does nothing while `recorder.pending` is set. GNOME
+  Shell carries out every `Screencast` call in turn even if the caller gave
+  up, so never abandon one on a timeout: wait, and adopt the late recording.
+  Never call `Stop` on a client with a pending start (GNOME forgets the
+  recorder but keeps recording). Only closing the connection cancels a start:
+  `Reconnect` after `screencastGiveUp`, or the process exiting. The reasons,
+  from screencastService.js, are at `recorder.pending`. Starts that fail never
+  end the process; log one line per spell (`recorder.failed`).
 - **Session events** (`server/events.go`): locking makes GNOME Shell kill
   screencasts and refuse new ones until unlock (sources cited in
   `events.go`). The loop consumes `sessionEvents` (`evLocked`,
   `evUnlocked`, `evResumed`, `evScreencastError`): it never starts while
   locked (also at startup, via `GetActive`), and on unlock/resume starts a
-  fresh segment at once with backoff (`recoverDelay` doubling to
-  `retryDelay`). The D-Bus source matches signals by well-known sender so
+  fresh segment at once (one retry after `recoverDelay`, then `startRetryMin`
+  doubling to `startRetryMax`, as for any refused start). The D-Bus source matches signals by well-known sender so
   other session processes cannot fake a lock. Failing to subscribe is not
   fatal (log, carry on). Test new behaviour with `fakeEvents`, never a live
   session.
@@ -120,7 +134,8 @@ CI mirrors these commands; keep them passing locally before pushing.
   `os.Exit` or `log.Fatal` inside `run`; it would skip the cleanup.
   `Restart=on-failure` in the user unit relies on the status-1 exit, so
   anything that must not restart (greeter, text-only, lockdown) is never
-  status 1.
+  status 1. A failed or slow screencast start never exits. The unit has no
+  start limit: hitting it would end recording until a manual start.
 - **Login screens** (issue #16), three layers; keep all of them:
   1. The unit has `ConditionGroup=!gdm`: GDM's greeter users (dynamic
      `gdm-greeter*` users on newer GDM, UIDs outside the system range, so
@@ -147,7 +162,7 @@ CI mirrors these commands; keep them passing locally before pushing.
      state, never fatal: at startup or on any later start the loop logs once,
      retries quietly every `lockdownRetryDelay` (unexported constant, no
      flag; `loopConfig.lockdownRetry` only for tests) and logs again when
-     recording starts. Other initial-start errors still exit 1.
+     recording starts.
 - **systemd unit**: `WantedBy=graphical-session.target` with `PartOf=` and
   `After=` on the same target, so it only runs in graphical sessions. Do not
   switch back to `default.target` (SSH/TTY logins would restart-loop).
@@ -174,9 +189,33 @@ CI mirrors these commands; keep them passing locally before pushing.
 - **Loopback by default**: `-addr` defaults to `127.0.0.1`. `shouldAdvertise`
   skips the Avahi advertisement for loopback binds (`127.0.0.0/8`, `::1`,
   `localhost`); exposing on the LAN is `SNOOPY_ADDR=0.0.0.0` in a conf file.
+- **Live view** (`server/follow.go`): the record loop names the file to
+  follow (`loopConfig.onRecording`, `currentRecording`). Never look for the
+  newest file in the directory: it may be from an earlier login and would be
+  shown and saved as live. The recording is WebM or MP4 depending
+  on GNOME's pipeline, so test both. GNOME may delete a segment and create it
+  again under the same name: identity is `os.SameFile`, never the path. Its
+  MP4 (GStreamer `first-moov-then-finalise`) has each fragment's index
+  *after* the data, and size 0 in the header of the `mdat` being written.
+  ffmpeg cannot follow that, neither through a pipe (it needs to seek back)
+  nor from the path with `-follow 1` (it takes size 0 as "to the end"), so
+  `tailMP4` passes on complete boxes only and moves each index first; the
+  layout and sources are described in `mp4tail.go`. Keep ffmpeg's arguments
+  (`decoderArgs`) valid from 6.1 to 9.x; `-enc_time_base` must stay numeric and
+  finer than the frame distance, or ffmpeg's guessed frame rate makes
+  timestamps collide. `findMP4Keyframe` lets a decoder that keeps failing at
+  one frame resume later in the file (MP4 only). Tests build that layout
+  from ffmpeg's output, and use the real muxer where GStreamer is installed.
+- **Stale picture** (`server/stale.go`): `staleMonitor` logs once per spell
+  and once on recovery; clock, stat, frame and lock state are injected. The
+  lock state comes from the record loop (`loopConfig.onLocked`).
 - **RTSP stream** (`server/rtsp.go`, off unless `-rtsp`): optional, and it
-  must never take recording down: a missing ffmpeg/encoder or a busy port is
-  logged and `run` carries on. One `ffmpeg` child (image2pipe JPEG in,
+  must never take recording down or hold it up. `rtspStarter` starts it in
+  the background: an `rtspPermanentError` (no ffmpeg, no encoder) is logged
+  and leaves it off, anything else (probe timeout, busy port) is retried with
+  backoff and logged once. `run` waits `rtspStartGrace` for the first attempt
+  so that normally one mDNS registration covers everything; a later start
+  goes through `advertiser.RTSPStarted`. Invalid settings still exit 2. One `ffmpeg` child (image2pipe JPEG in,
   `m4v`/`h264` elementary stream out) is supervised with backoff and killed
   through the deferred `Close`; snoopy splits its output at start codes and
   packetises it with gortsplib onto its own `ServerStream` (kept across
@@ -209,8 +248,7 @@ CI mirrors these commands; keep them passing locally before pushing.
   regular file, not group/world-writable, `1`/`true`/`yes`); the attestor
   re-checks the same file in `server/internal/attest/checks.go`
   (`managedSwitchOn`, `checkRecorder`), along with the default output dir
-  (`~/.cache/snoopy/video`), video extensions (`.webm`/`.mp4`, mirroring
-  `findMostRecentVideo`) and unit name (`snoopy.service`). Keep them in
+  (`~/.cache/snoopy/video`), video extensions (`.webm`/`.mp4`) and unit name (`snoopy.service`). Keep them in
   agreement; `TestParseManagedSwitchTable` and
   `TestManagedSwitchOnAgreesWithRecorder` pin the same truth table.
 - **Hub (`snoopy-hub`)**: discovery sits behind `discovery.Browser` (the
@@ -220,7 +258,8 @@ CI mirrors these commands; keep them passing locally before pushing.
   static entries keep working. Browse subscribes to the ServiceBrowser
   signals before `ServiceBrowserNew` so no early `ItemNew` is lost.
 - **Hub proxy**: the hub only connects to `Service.DialAddr()` of a registry
-  entry looked up by id; never build an upstream URL from request data other
+  entry looked up by id, in a URL always through `Service.URL`, which escapes
+  an IPv6 zone; never build an upstream URL from request data other
   than a name that passed `ValidImageName`. The desktop client must not
   follow redirects (`registry.NewHTTPClient`). Keep one upstream SSE
   connection per online desktop (`upstream.Manager`), fanned out to

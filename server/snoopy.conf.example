@@ -45,7 +45,8 @@
 # SNOOPY_RTSP_USER/SNOOPY_RTSP_PASSWORD anyone who can reach the port can
 # watch; set both to require (digest) authentication. The stream shows the
 # same frames as the web page: one new picture every SNOOPY_IMAGE_INTERVAL,
-# repeated at 1 frame/s. Needs ffmpeg. It is advertised over mDNS as
+# repeated at 1 frame/s. Needs ffmpeg; if ffmpeg is slow to answer or the
+# port is taken, snoopy keeps retrying in the background. It is advertised over mDNS as
 # _rtsp._tcp (VLC: View > Playlist > Local Network) unless bound to
 # loopback. RTSP over TCP only: open 8554/tcp in the firewall. To enable it
 # on one supervised desktop, add SNOOPY_RTSP=1 to its /etc/snoopy/snoopy.conf.
