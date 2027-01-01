@@ -90,7 +90,7 @@ func realMain(args []string, lookupEnv func(string) (string, bool), stdout, stde
 
 	tel.Log.Info(fmt.Sprintf("snoopy-camera %s starting", buildVersion()))
 	if err := camera.Run(ctx, cfg, camera.Options{Version: buildVersion(), Telemetry: tel}); err != nil {
-		tel.Log.Error(fmt.Sprintf("snoopy-camera: %v", err))
+		tel.Log.Error(fmt.Sprintf("snoopy-camera: %v", err), telemetry.AlsoLocal)
 		return 1
 	}
 	tel.Log.Info("snoopy-camera stopped")

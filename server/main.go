@@ -92,12 +92,12 @@ func realMain() int {
 	in, stopTelemetry := startTelemetry()
 	defer stopTelemetry() // on every way out from here; it takes a moment at most
 	for _, w := range res.warnings {
-		in.log.Warn("WARNING: " + w)
+		in.log.Warn("WARNING: "+w, telemetry.AlsoLocal)
 	}
 	if res.managed {
-		in.log.Info(fmt.Sprintf("Managed mode: configuration from %s only (environment and flags ignored)", managedConfigPath))
+		in.log.Info(fmt.Sprintf("Managed mode: configuration from %s only (environment and flags ignored)", managedConfigPath), telemetry.AlsoLocal)
 		if len(res.ignored) > 0 {
-			in.log.Warn("Managed mode: ignored user-supplied settings: " + strings.Join(res.ignored, ", "))
+			in.log.Warn("Managed mode: ignored user-supplied settings: "+strings.Join(res.ignored, ", "), telemetry.AlsoLocal)
 		}
 	}
 
@@ -113,9 +113,9 @@ func realMain() int {
 
 	err = run(res.opts, in)
 	if err != nil {
-		in.log.Error("ERROR: " + err.Error())
+		in.log.Error("ERROR: "+err.Error(), telemetry.AlsoLocal)
 		if errors.Is(err, errConnectionLost) {
-			in.log.Error("Exiting with error code 1 for systemd restart")
+			in.log.Error("Exiting with error code 1 for systemd restart", telemetry.AlsoLocal)
 		}
 		return 1
 	}

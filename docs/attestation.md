@@ -215,7 +215,9 @@ Revoking a device: remove its pin in KProxy. Rotating the key:
 - `/run/snoopy-attest/state.json` holds the service's latest evaluation and
   the last heartbeat result (`heartbeat.ok`, `status`, `error`, `seq`).
 - `journalctl -u snoopy-attest` logs state changes and heartbeat problems;
-  `journalctl --user -u snoopy` (as the user) the recorder's.
+  `journalctl --user -u snoopy` (as the user) the recorder's. With
+  [telemetry](telemetry.md#where-the-logs-are) on, both are in your log backend
+  instead.
 - `heartbeat.status` 403: the pin is not registered in KProxy (compare with
   `snoopy-attest pin`).
 

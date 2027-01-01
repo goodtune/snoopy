@@ -47,17 +47,22 @@ type lines struct {
 
 func (l *lines) add(s string) { l.mu.Lock(); defer l.mu.Unlock(); l.all = append(l.all, s) }
 
-func (l *lines) containing(s string) int {
+func (l *lines) count(match func(string) bool) (n int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	n := 0
 	for _, x := range l.all {
-		if strings.Contains(x, s) {
+		if match(x) {
 			n++
 		}
 	}
 	return n
 }
+
+func (l *lines) containing(s string) int {
+	return l.count(func(x string) bool { return strings.Contains(x, s) })
+}
+
+func (l *lines) equal(s string) int { return l.count(func(x string) bool { return x == s }) }
 
 // collector is an OTLP/HTTP receiver.
 type collector struct {
@@ -232,7 +237,8 @@ func TestExport(t *testing.T) {
 	if got := c.headers[0].Get("X-Tenant"); got != "home" {
 		t.Errorf("header = %q", got)
 	}
-	if l.containing("Telemetry enabled: sending metrics, logs, traces") != 1 || l.containing("the local text") != 1 || len(l.all) != 2 {
+	if want := "Telemetry enabled: sending metrics, logs, traces to the OpenTelemetry collector; logs are exported over OTLP to " +
+		c.Listener.Addr().String() + "; the journal shows only start-up and failures"; !slices.Equal(l.all, []string{want}) {
 		t.Errorf("local log = %q", l.all)
 	}
 }
@@ -258,7 +264,7 @@ func TestCollectorAway(t *testing.T) {
 			var l lines
 			began := time.Now()
 			const timeout = 300 * time.Millisecond
-			tel, stop := setup(t.Context(), options(&l), os.Getenv, timeout)
+			tel, stop := setup(t.Context(), options(&l), os.Getenv, timeout, stalled)
 			n, _ := tel.Meter.Int64Counter("n")
 			const many = 20000 // ten times what the queues hold
 			for range many {
@@ -270,15 +276,15 @@ func TestCollectorAway(t *testing.T) {
 			if d := time.Since(began); d > 10*time.Second { // with the race detector
 				t.Errorf("the component was held up for %s", d)
 			}
-			if got := l.containing("line"); got != many {
-				t.Errorf("%d lines in the local log", got)
-			}
 			began = time.Now()
 			stop()
 			if d := time.Since(began); d > timeout+500*time.Millisecond {
 				t.Errorf("stopping took %s", d)
 			}
-			if got := l.containing("cannot be delivered"); got > 1 || l.containing("telemetry: ") > 0 {
+			if got := l.equal("line"); got != many {
+				t.Errorf("%d of %d lines in the local log", got, many)
+			}
+			if got := l.containing("cannot be delivered"); got != 1 || l.containing("telemetry: ") > 0 {
 				t.Errorf("about the collector: %q", slices.DeleteFunc(slices.Clone(l.all), func(s string) bool { return s == "line" }))
 			}
 		})
@@ -287,14 +293,14 @@ func TestCollectorAway(t *testing.T) {
 
 func TestReporterLogsOncePerSpell(t *testing.T) {
 	var l lines
-	r := &reporter{local: l.add}
+	r := &reporter{local: l.add, remote: func(string) {}}
 	for range 2 {
-		r.exported(logs, nil)
+		r.exported(traces, nil)
 		for range 3 {
-			r.exported(logs, errors.New("refused"))
+			r.exported(traces, errors.New("refused"))
 			r.exported(metrics, errors.New("refused"))
 		}
-		r.exported(logs, nil)
+		r.exported(traces, nil)
 		r.exported(metrics, nil)
 	}
 	for range 3 {

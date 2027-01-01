@@ -3,12 +3,13 @@
 Every snoopy component can send metrics, logs and traces to an OpenTelemetry
 collector, such as Grafana Alloy. This is **off by default**: until you name a
 collector, nothing is collected or sent, and the components log to the journal
-exactly as before. The journal stays complete when you turn it on.
+exactly as before. Once you do, **logs go to the collector instead of the
+journal**; see [Where the logs are](#where-the-logs-are).
 
 Telemetry never gets in the way of a component. Everything is sent in the
-background from queues of a fixed size; what does not fit is dropped. A
-collector that is away is one line in the journal (and one when it is back),
-and delays an exit by at most 3 seconds.
+background from queues of a fixed size; metrics and traces that do not fit are
+dropped. While the collector is away, the log lines are in the journal. It
+delays an exit by at most 3 seconds.
 
 ## Turn it on
 
@@ -47,6 +48,50 @@ and restart that component:
 
 Invalid telemetry settings are warned about in the journal and ignored; they
 never stop a component.
+
+## Where the logs are
+
+| | Collector | Journal (stderr) |
+| --- | --- | --- |
+| No endpoint for logs, `OTEL_LOGS_EXPORTER=none` or `OTEL_SDK_DISABLED=true` | nothing | everything |
+| Logs are exported | everything | start-up and failures only |
+| Logs are exported, but the collector is away | what still reaches it | everything, until it is back |
+
+While logs are exported, the journal has only:
+
+- what happens before telemetry starts, such as errors in the configuration,
+  and the recorder's warnings about its settings (managed mode, settings that
+  no longer exist). The warnings go to the collector too;
+- one line at startup that says where the logs are:
+  `Telemetry enabled: sending metrics, logs, traces to the OpenTelemetry
+  collector; logs are exported over OTLP to 127.0.0.1:4318; the journal shows
+  only start-up and failures`;
+- the error that ends a component. It goes to the collector too;
+- problems with telemetry itself, one line each time they begin and end.
+
+So with telemetry on, troubleshooting starts in the log backend, not with
+`journalctl`. In Loki, for example, by `service.name`:
+
+```logql
+{service_name=~"(.*/)?snoopy-camera"}
+```
+
+The optional part before the name is there because Alloy's
+`otelcol.exporter.loki` also puts the namespace in front of it.
+
+**When the collector is away.** A component keeps each line until the collector
+has confirmed it. If an export fails, gets no answer for 5 seconds, or more
+lines wait than the queue holds (2048), it writes `telemetry cannot be
+delivered (logs)` with the reason, the lines that were waiting, and from then
+on every line at once. The first export that succeeds ends this, with
+`Logs are delivered to the collector again` in both places. As an export needs
+something to send, a quiet component notices with its next line. What the
+collector had not confirmed when a component ends is written to the journal as
+well.
+
+Lines that were waiting are therefore in the journal a few seconds late, with
+the time at which they were written there. Some lines may be in both places:
+the queue is sent once the collector is back.
 
 ### Supervised desktops
 
@@ -92,8 +137,8 @@ otelcol.exporter.loki "snoopy" {
 }
 ```
 
-If Alloy also collects the journal, every line arrives twice: leave the snoopy
-units out there, or set `OTEL_LOGS_EXPORTER=none` here.
+Alloy may go on collecting the journal of the snoopy units: there is next to
+nothing in it twice, and it has what the components could not deliver.
 
 With the OpenTelemetry Collector, this prints what arrives:
 
@@ -188,8 +233,8 @@ decoded, and the last five are absent.
 
 ### Logs
 
-Each line of the journal is also a log record with a severity (`INFO`, `WARN`
-or `ERROR`) and, where they apply, these attributes:
+Each log line is a record with a severity (`INFO`, `WARN` or `ERROR`) and,
+where they apply, these attributes:
 
 | Attribute | Value |
 | --- | --- |
@@ -201,7 +246,7 @@ or `ERROR`) and, where they apply, these attributes:
 
 Lines written during a traced operation carry its trace ID. What is wrong with
 a component's configuration file is reported before telemetry starts, so it is
-only in the journal.
+only in the journal. See also [Where the logs are](#where-the-logs-are).
 
 ### Traces
 
@@ -230,8 +275,8 @@ name, the addresses of viewers and desktops, browsers' names, URLs, and
 directories. Error messages of the system and of libraries often contain
 paths and addresses, so each text is cleaned before it leaves: of a path only
 the file name is left, and `<address>` or `<url>` replace the rest. Spans and
-HTTP metrics keep only the attributes listed here. The journal still has the
-full text.
+HTTP metrics keep only the attributes listed here. Lines in the journal have
+the full text.
 
 Sent, because it is the point: host names, desktops' names, login names and
 uids, when someone's session starts, is locked and ends, and the names of
@@ -246,10 +291,12 @@ within five. Each queue holds at most 2048 records.
 
 ## Troubleshooting
 
-- **Nothing arrives.** The component's log says `Telemetry enabled: sending
+- **The journal is silent.** That is normal while logs are exported; see
+  [Where the logs are](#where-the-logs-are).
+- **Nothing arrives.** The component's journal says `Telemetry enabled: sending
   ...` at startup. If it does not, no endpoint is set where that component
   reads it (see the table above). Metrics follow after a minute.
-- **`telemetry cannot be delivered`** names the reason. `connection refused`:
+- **`telemetry cannot be delivered`** in the journal names the reason. `connection refused`:
   nothing listens at that address. `404` or `unsupported protocol`: it is not
   an OTLP/HTTP port; 4317 is usually gRPC, 4318 HTTP.
 - **The recorder sends nothing on a supervised desktop.** The settings have to

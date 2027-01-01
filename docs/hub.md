@@ -55,6 +55,9 @@ sudo systemctl enable --now snoopy-hub.service
 journalctl -u snoopy-hub.service -f      # shows the certificate fingerprint and each desktop
 ```
 
+With [telemetry](telemetry.md#where-the-logs-are) on, these lines go to the
+collector instead of the journal.
+
 Then open `https://<hub-host>/`. Package upgrades restart the hub only if it
 is running; removing the package disables it.
 
