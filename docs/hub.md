@@ -81,8 +81,9 @@ the computer is doing while nobody uses it. It advertises itself over mDNS
 Until 0.6 the hub could also read the recorder itself, on port 8900. The
 recorder no longer listens there: enable snoopy-camera on those desktops, and
 change or remove `:8900` and `;rtsp=8554` in `SNOOPY_HUB_STATIC` (a desktop
-still on 0.6 needs `:8900`, which used to be the default). Desktops found over mDNS have a new id, because they are now named after the computer
-and not its user: make bookmarks of them again.
+still on 0.6 needs `:8900`, which used to be the default). Desktops found over
+mDNS have a new id, because they are now named after the computer and not its
+user: make bookmarks of them again.
 
 ## Configuration
 

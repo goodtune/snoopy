@@ -125,7 +125,9 @@ snoopy -version
 
 The recorder no longer has a web page, an RTSP stream or an mDNS
 advertisement of its own; `snoopy-camera` shows the picture instead. Recording
-goes on as before, without any change. To keep watching:
+goes on as before, without any change. A recorder that is running stays the old
+one until the user logs in again or runs `systemctl --user restart
+snoopy.service`. To keep watching:
 
 1. On each desktop, [enable snoopy-camera](#watch-the-screen-snoopy-camera).
    Its user name and password are in `/etc/snoopy/camera.conf`.
