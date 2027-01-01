@@ -76,6 +76,195 @@ from up to a minute at either end. It keeps a recording if the camera was not
 running, the disk was full or the picture did not arrive, and never touches
 recordings from before it started.
 
+## Activity classification
+
+The camera can work out roughly what the screen is being used for, and count
+it in its [metrics](telemetry.md#camera). This is **off by default**, and
+everything happens on the computer itself: no picture, and no description of
+one, is sent anywhere or written to the log.
+
+| Activity | The screen shows |
+| --- | --- |
+| `gaming` | A game |
+| `terminal` | A terminal |
+| `web_browsing` | A web browser |
+| `software_development` | A code editor or IDE |
+| `office_productivity` | A document, spreadsheet, presentation, calendar or e-mail |
+| `video_playback` | A film or video |
+| `messaging` | A chat |
+| `desktop` | No application in use: the wallpaper, or a file manager |
+| `unknown` | Something else, or nothing that the model is sure about |
+
+Every five seconds the camera compares the picture that it shows with
+descriptions of these activities, using an image model of the CLIP family. If
+none fits well, or two fit about equally well, the answer is `unknown`. While
+the screen is locked or there is no picture, nothing is classified. If the
+screen has not changed (apart from something as small as the clock), the last
+answer is counted again without running the model, so the counter's share of an
+activity is its share of the time.
+
+Expect mistakes. Nobody trained the model on screens: it knows what its authors
+found on the web. It sees only the middle of a wide screen, reduced to 224
+pixels square, so it recognises the look of an application, not what it
+says. It confuses a chat, a mail program and a web page that look alike, and a
+browser showing a video can be either. Use it for a trend over hours, never as
+proof of what someone did.
+
+### Turn it on
+
+1. Get the model. It is not in the packages:
+
+   ```bash
+   sudo snoopy-camera fetch-model
+   ```
+
+2. Set `SNOOPY_CAMERA_ACTIVITY=1` in `/etc/snoopy/camera.conf`, and a
+   [collector](telemetry.md#turn-it-on) for the metrics.
+3. `sudo systemctl restart snoopy-camera.service`. The log says
+   `classifying the screen every 5s with ...`, or why it does not
+   ([where the log is](telemetry.md#where-the-logs-are)).
+
+Without the model or the library, or if they do not work, the log has one
+warning that names the command to run, and the camera works as usual.
+
+After an upgrade that changes the descriptions of the activities, the model has
+to be prepared again. The camera then says so and classifies nothing, rather
+than something wrong, until you run `fetch-model` again and restart it.
+
+### The model
+
+The supported model is **TinyCLIP ViT-40M/32** (Text-19M, trained on
+LAION-400M), by Microsoft, under the
+[MIT licence](https://github.com/microsoft/Cream/blob/main/TinyCLIP/LICENSE).
+The licence is installed next to the model, and with the packages in
+`/usr/share/licenses/snoopy/tinyclip/`.
+
+`fetch-model` downloads 341 MB, once, and leaves 159 MB in
+`/var/lib/snoopy/activity`. Meanwhile it needs about 700 MB there, and 800 MB of
+memory. It takes a few seconds on top of the download:
+
+1. It downloads the model and its tokenizer from a fixed revision of
+   [onnx-community/TinyCLIP-ViT-40M-32-Text-19M-LAION400M-ONNX](https://huggingface.co/onnx-community/TinyCLIP-ViT-40M-32-Text-19M-LAION400M-ONNX)
+   (the [authors' model](https://huggingface.co/wkcn/TinyCLIP-ViT-40M-32-Text-19M-LAION400M)
+   in ONNX format), over HTTPS. It accepts only the exact files that this
+   version of Snoopy was tested with (SHA-256).
+2. It takes the part of the model that looks at pictures.
+3. With the other part, which reads text, it works out what the descriptions of
+   the activities mean to the model. That part is not kept.
+4. It tries the result, and only then puts it in place. If anything fails, what
+   was there before stays.
+
+| Flag | |
+| --- | --- |
+| `--check` | Only check the installed model; exit status 0 if it is usable, 1 if not |
+| `--force` | Fetch it again, or replace a model that you imported |
+| `--offline DIR` | Take `model.onnx` and `tokenizer.json` from a directory instead of downloading them. The command prints their addresses |
+| `--dir DIR` | Install it somewhere else; set `SNOOPY_CAMERA_ACTIVITY_MODEL` to the same. A directory under `/home` cannot be seen by the service |
+| `--library FILE` | Another ONNX Runtime library |
+
+It contacts `huggingface.co` and the host under `hf.co` that it sends large
+downloads to (currently `us.aws.cdn.hf.co`), and honours `HTTPS_PROXY` and
+`NO_PROXY`. The exit status is 0 if all is well, 1 if something failed and 2 if
+the command was wrong. **The service itself never downloads anything.**
+
+The directory belongs to root. The service, which runs as a user of its own, can
+read but not change it; that is why it is not in `/var/lib/snoopy-camera`, where
+the service may write. Removing the packages leaves it: `sudo rm -r
+/var/lib/snoopy`.
+
+To see what the model makes of a screenshot, as any user:
+
+```console
+$ snoopy-camera activity-test screenshot.png
+TinyCLIP ViT-40M/32, threshold 0.7, margin 0.6
+
+screenshot.png: terminal (probability 0.97, margin 0.95, 49.8ms)
+  terminal               0.971
+  software_development   0.024
+  ...
+```
+
+`--threshold` and `--margin` show what other limits would do. The answer is an
+activity only if its probability is at least the threshold, and ahead of the
+next one by at least the margin. Lower limits give fewer `unknown` and more
+wrong answers.
+
+### How good it is
+
+With 97 screenshots that were not used to choose the descriptions or the
+limits, mostly of applications on Flathub, placed on a desktop:
+
+| The screen shows | Right | `unknown` | Wrong |
+| --- | --- | --- | --- |
+| One of the activities (82) | 50 | 29 | 3 |
+| Something else (15) | 13 | | 2 |
+
+Games and videos are recognised best (14 and 11 of 15). Web pages, editors and
+documents are most often `unknown`.
+
+### Using another model
+
+Any model of the CLIP family can be used, if you have it in ONNX format with
+32-bit weights (FP32). `import-model` prepares it as `fetch-model` does, from
+files that are already there. It connects to nothing, and needs no other tools:
+
+```bash
+sudo snoopy-camera import-model --name 'My model' \
+  --vision vision_model.onnx --text text_model.onnx \
+  --tokenizer tokenizer.json --preprocessor preprocessor_config.json \
+  --logit-scale 100
+```
+
+**Read the model's licence first.** Some allow only research, or exclude certain
+uses. Whether yours is allowed is for you to find out.
+
+| What | Flag | |
+| --- | --- | --- |
+| Image and text encoder | `--vision`, `--text` | Each in one file, without separate weights. If one file holds both, name it twice |
+| Tokenizer | `--tokenizer` | `tokenizer.json`, or a directory with `vocab.json` and `merges.txt`. It has to be CLIP's kind (byte pair encoding). Most models use CLIP's own, if none comes with yours |
+| How it wants its pictures | `--preprocessor` | `preprocessor_config.json`; or `--size`, `--interp`, `--crop`, `--mean` and `--std`, which also take precedence |
+| Logit scale | `--logit-scale` | Part of what the model learnt: the exponential of `logit_scale` in its weights. With a wrong one the probabilities, and so the limits, are off |
+| Padding | `--pad-id` | What follows a short text. 0 suits models trained with OpenCLIP. If the text encoder is sensitive to it, the command says so |
+| Limits | `--threshold`, `--margin` | What suits the model. Without them, those for the supported model apply |
+| Names | `--vision-input`, `--vision-output`, `--text-input`, `--text-output` | Only if the command cannot tell, or chooses wrongly |
+
+It replaces the model in `/var/lib/snoopy/activity`, or goes to `--dir`. Then
+classify a few screenshots of each activity with `activity-test`. If everything
+is `unknown`, or the same, one of the settings above is probably wrong. To get
+good limits, try them with other screenshots than those you chose them with.
+
+### The library
+
+The packages install Microsoft's [ONNX Runtime](https://onnxruntime.ai) 1.28.0
+(MIT licence, `/usr/share/licenses/snoopy/onnxruntime/`) as
+`/usr/lib/snoopy/libonnxruntime.so`. It is loaded only if classification is on.
+Microsoft's Linux builds from 1.29 on report usage to Microsoft unless told not
+to; 1.28.0 has no code for that. The camera also sets
+`ORT_DISABLE_TELEMETRY=1`, in case you configure another library.
+
+From the tarball, install `onnxruntime/libonnxruntime.so` there yourself. A
+`snoopy-camera` that you build without `-tags onnx` cannot classify, and says
+so if it is asked to.
+
+### What it costs
+
+With the supported model, measured on one 2.1 GHz Xeon (Sapphire Rapids) core
+with a 1920x1080 picture:
+
+| | |
+| --- | --- |
+| Processor time for each classification | 0.055 s, 5 ms of them to prepare the picture |
+| Average at `5s` | 1 to 1.5% of one core while the screen keeps changing, next to nothing while it does not |
+| Memory | about 250 MB more |
+| Disk | 159 MB |
+
+On a processor with 20 threads, 1% of one
+core is 0.05% of the whole. The camera without it takes about 5% of a core,
+mostly for the video. The model runs in one thread and never keeps one busy
+while it waits. If a classification takes longer than the interval, samples are
+skipped, not queued. A still or locked screen costs next to nothing, but the
+memory stays in use.
+
 ## Install and enable
 
 The snoopy packages install the camera but do not enable it. It needs
@@ -190,6 +379,12 @@ Flag, then environment, then default. systemd reads the environment from
 | `-stale-after` | `SNOOPY_CAMERA_STALE_AFTER` | `3m` | When to say that Snoopy isn't recording, if the recorder runs but sends nothing |
 | `-mac` | `SNOOPY_CAMERA_MAC` | the interface's | MAC address to report; set it on a computer that changes between wired and wireless |
 | `-socket` | `SNOOPY_CAMERA_SOCKET` | `/run/snoopy-camera/frames.sock` | Where the recorder sends pictures |
+| `-activity` | `SNOOPY_CAMERA_ACTIVITY` | `false` | [Classify](#activity-classification) what is on the screen |
+| `-activity-interval` | `SNOOPY_CAMERA_ACTIVITY_INTERVAL` | `5s` | How often; at least `1s` |
+| `-activity-model` | `SNOOPY_CAMERA_ACTIVITY_MODEL` | `/var/lib/snoopy/activity` | Directory with [the model](#the-model) |
+| `-activity-library` | `SNOOPY_CAMERA_ACTIVITY_LIBRARY` | `/usr/lib/snoopy/libonnxruntime.so` | ONNX Runtime, as installed by the packages |
+| `-activity-threshold` | `SNOOPY_CAMERA_ACTIVITY_THRESHOLD` | the model's, `0.7` | Least probability (0-1) of an activity |
+| `-activity-margin` | `SNOOPY_CAMERA_ACTIVITY_MARGIN` | the model's, `0.6` | Least distance (0-1) to the second most probable one |
 
 ## Security
 
@@ -205,6 +400,9 @@ Flag, then environment, then default. systemd reads the environment from
   as *Snoopy isn't recording*. To enforce recording, see
   [attestation.md](attestation.md).
 - The service runs as an unprivileged dynamic user in a systemd sandbox.
+- [Activity classification](#activity-classification) is off unless you turn it
+  on. What someone does on their computer is personal: tell them, and mind who
+  can see the metrics.
 
 ## Troubleshooting
 
@@ -217,6 +415,7 @@ Flag, then environment, then default. systemd reads the environment from
 | *Snoopy isn't recording* while someone is logged in | `journalctl --user -u snoopy` as that user |
 | The service stops with status 2 | A setting is missing or wrong; the log names it |
 | `ffmpeg has no usable H.264 encoder` | Fedora: `sudo dnf install openh264`; or an ffmpeg with `libx264` |
+| `activity classification is off` | The rest of the line says why, and what to run: usually `sudo snoopy-camera fetch-model` |
 
 To check it without a video recorder:
 

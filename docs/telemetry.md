@@ -208,7 +208,15 @@ decoded, and the last five are absent.
 | `snoopy.camera.encoder.restarts` | counter, `{restart}` | | Times that ffmpeg ended and was started again |
 | `snoopy.camera.video.bytes` | counter, By | | Video written to the disk |
 | `snoopy.camera.video.frames.dropped` | counter, `{frame}` | | Frames not saved because the disk was too slow |
+| `snoopy.camera.activity.classifications` | counter, `{classification}` | `activity`: `gaming`, `terminal`, `web_browsing`, `software_development`, `office_productivity`, `video_playback`, `messaging`, `desktop`, `unknown` | Completed [classifications](camera.md#activity-classification) of the screen, one every five seconds while it is live; in Prometheus `snoopy_camera_activity_classifications_total`. Counts the last answer again while the screen does not change |
+| `snoopy.camera.activity.inference.duration` | histogram, s | | How long the model took, each time it ran |
+| `snoopy.camera.activity.skipped` | counter, `{sample}` | `reason`: `not_live` (locked, or no picture), `unchanged` (counted again), `busy` (the last one is not finished), `error` | Times that the model did not run |
 | `http.server.request.duration` | histogram, s | `http.request.method`, `http.route`, `http.response.status_code`, ... | Requests over HTTP, without event streams. ONVIF's `PullMessages` waits for up to a minute by design |
+
+The `snoopy.camera.activity` metrics are there only if classification is on. The
+share of each activity in the last hour, in PromQL:
+`sum by (activity) (increase(snoopy_camera_activity_classifications_total[1h])) * 5 / 60`
+gives minutes, at the default interval.
 
 #### Hub
 
@@ -281,6 +289,11 @@ the full text.
 Sent, because it is the point: host names, desktops' names, login names and
 uids, when someone's session starts, is locked and ends, and the names of
 recordings (which contain their time, unless `-template` says otherwise).
+
+If you turn on [activity classification](camera.md#activity-classification),
+also what kind of thing the screen is used for (`gaming`, `messaging`...) and,
+from that, when. The metric does not name the person, but the host name and
+the recorder's metrics can.
 
 ## Overhead
 

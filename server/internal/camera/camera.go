@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"snoopy/internal/attest/logind"
+	"snoopy/internal/camera/activity"
 	"snoopy/internal/camera/onvif"
 	"snoopy/internal/telemetry"
 )
@@ -61,6 +62,7 @@ type director struct {
 	shown    atomic.Pointer[image.YCbCr]
 	onMotion func(bool)
 	subject  atomic.Pointer[subject]
+	screen   atomic.Pointer[activity.Frame] // the screen as it is shown, or nil
 
 	computer collector
 	visitors *visitors
@@ -161,6 +163,7 @@ func (d *director) step(now time.Time) {
 		d.motion.screen(c, r, now)
 		d.base, d.msg, d.stamped = c, "", ""
 		d.seq = p.seq
+		d.screen.Store(&activity.Frame{Image: c, Rect: r, ID: p.seq})
 	}
 	d.uid = uid
 	d.in.show(d.msg)
@@ -205,6 +208,7 @@ func (d *director) show(msg string, idle bool, now time.Time) {
 		d.base = slate(d.cfg.Width, d.cfg.Height, msg)
 	}
 	d.msg, d.stamped = msg, ""
+	d.screen.Store(nil)
 	d.motion.reset()
 }
 
@@ -359,6 +363,9 @@ func run(ctx context.Context, cfg Config, o Options, who sessions) error {
 	})
 	if st != nil {
 		wg.Go(func() { st.run(ctx) })
+	}
+	if cfg.Activity {
+		wg.Go(func() { classify(ctx, cfg, dir.screen.Load, in) })
 	}
 	if cfg.Discovery {
 		wg.Go(func() { dev.Discover(ctx) })

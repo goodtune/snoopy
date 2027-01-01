@@ -43,8 +43,10 @@ duplicate README content here.
 | `server/internal/hub/hubtest` | Fake snoopy desktop (`httptest`) for the hub's tests |
 | `server/snoopy-hub.service` | systemd **system** unit (`DynamicUser=yes`, `CAP_NET_BIND_SERVICE` only), installed to `/usr/lib/systemd/system/`, never enabled by the package |
 | `server/hub.conf.example` | Commented `SNOOPY_HUB_*` settings; packaged to `/usr/share/doc/snoopy/` and at the tarball root; every flag must appear in it (tested) |
-| `server/cmd/snoopy-camera/` | Camera CLI (`realMain`, `-version`); exit 0 on signal/-help/-version, 1 runtime error, 2 usage/config error |
+| `server/cmd/snoopy-camera/` | Camera CLI (`realMain`, `-version`) and the administrator's commands `fetch-model`, `import-model` and `activity-test`; exit 0 on signal/-help/-version, 1 runtime error, 2 usage/config error |
 | `server/internal/camera/` | Camera config (`SNOOPY_CAMERA_*`, `ParseConfig`), `source` (frame socket, newest picture per uid), `director` (what is shown: screen, slate or dashboard; motion), `webAPI` (the picture for snoopy-hub: `/sse/image`, `/images/`), `advertise` (Avahi: `_snoopy._tcp` for the hub, `_rtsp._tcp` for VLC; what to announce is the pure `services`), `store` (saved video), `metrics`/`dashboard` (the idle picture), picture fitting and stamping, supervised H.264 encoder, RTSP server, `Run` |
+| `server/internal/camera/activity` | Activity classification: `Sampler`, preprocessing, the decision, `Prompts`, `model.json` (all without cgo), and `open_onnx.go` (build tag `onnx`, cgo) with its stub `open_stub.go`. Wired up in `camera/classify.go` |
+| `server/internal/camera/activity/modeldir` | Makes a model directory: `Import` (from files), `Fetch` (downloads the pinned files of `TinyCLIP`, then the same), `Check`; with `onnxfile` (reads ONNX files and cuts an encoder out), `bpe` (CLIP's tokenizer) and `activitytest` (small models for tests). Commands in `cmd/snoopy-camera/model.go` |
 | `server/internal/camera/frames` | Frame socket protocol and `Sender`, the recorder's side of it |
 | `server/internal/camera/onvif` | ONVIF device, media and PullPoint event services, WS-UsernameToken and HTTP Digest sign-in, WS-Discovery |
 | `server/internal/digest` | HTTP Digest shared by snoopy-camera (server) and snoopy-hub (`Transport`, client) |
@@ -55,7 +57,7 @@ duplicate README content here.
 | `docs/hub.md` | Hub guide (deployment, configuration table, TLS, firewall, security, API); packaged to `/usr/share/doc/snoopy/` |
 | `docs/attestation.md` | Attestor threat model, checks, states, **normative heartbeat protocol**, runbook; packaged to `/usr/share/doc/snoopy/` |
 | `docs/telemetry.md` | Every metric, span and log attribute, how to turn telemetry on, privacy; packaged to `/usr/share/doc/snoopy/` |
-| `scripts/` | nfpm post-install (prints how to enable; never enables) / pre-remove (global disable on erase) scripts |
+| `scripts/` | `fetch-onnxruntime.sh` (the library for the packages, pinned with checksums, into `build/`), `check-glibc.sh` (release build); nfpm post-install (prints how to enable; never enables) / pre-remove (global disable on erase) scripts |
 | `.goreleaser.yaml` | Release build (`dir: server`, builds `snoopy`, `snoopy-attest`, `snoopy-hub` and `snoopy-camera`): tar.gz, rpm, deb; changelog disabled |
 | `assets/` | Images, stored in Git LFS (CI checkouts use `lfs: true`) |
 | `.github/workflows/` | `server.yml` (CI), `release.yml` (tag-driven release) |
@@ -81,6 +83,20 @@ Running the recorder for real needs a GNOME Shell session on the D-Bus session
 bus; tests must not depend on one.
 `snoopy-attest check` needs root on a real desktop; tests never do.
 
+Activity classification with ONNX Runtime (needs gcc; from `server/`):
+
+```bash
+../scripts/fetch-onnxruntime.sh amd64
+export SNOOPY_TEST_ACTIVITY_LIBRARY=$PWD/../build/onnxruntime/amd64/libonnxruntime.so
+go vet -tags onnx ./... && go test -race -tags onnx ./internal/camera/... ./cmd/snoopy-camera
+golangci-lint run --build-tags onnx ./internal/camera/... ./cmd/snoopy-camera
+# With the files of the supported model (model.onnx, tokenizer.json):
+SNOOPY_TEST_ACTIVITY_FILES=DIR go test -tags onnx -run SupportedModel -v ./internal/camera/activity/modeldir
+# With a model directory, and pictures sorted into one directory per activity:
+export SNOOPY_TEST_ACTIVITY_MODEL=DIR SNOOPY_TEST_ACTIVITY_IMAGES=DIR
+go test -tags onnx -run Evaluate -bench Classify -v ./internal/camera/activity
+```
+
 System tests (run from `systemtest/`; need ffmpeg, not a desktop):
 
 ```bash
@@ -89,7 +105,8 @@ go vet -tags system ./...
 ```
 
 Packages: `goreleaser check` and
-`goreleaser release --snapshot --clean --skip=publish` from the repo root.
+`goreleaser release --snapshot --clean --skip=publish` from the repo root. Needs
+gcc and, for arm64, `gcc-aarch64-linux-gnu` and `libc6-dev-arm64-cross`.
 
 CI mirrors these commands; keep them passing locally before pushing.
 
@@ -240,6 +257,28 @@ CI mirrors these commands; keep them passing locally before pushing.
   screen to show it shows a slate saying why, never a stale picture. Test the
   `director` with fake sessions and the ONVIF services through `httptest`;
   the test with a real ffmpeg skips without it.
+- **Activity classification** (`internal/camera/activity`): optional, and
+  nothing else may depend on it or suffer from it.
+  - cgo only in files with the `onnx` build tag, and only the released
+    `snoopy-camera` is built with it. Everything else, and every test without
+    the tag, has to work with `CGO_ENABLED=0`.
+  - Never commit a model or a shared library. The supported model is TinyCLIP
+    (MIT). Never ship, download or recommend one whose licence restricts its
+    use; `import-model` is for whoever has the right to another one.
+  - Only `fetch-model` uses the network, and only for files whose SHA-256 is in
+    the code. The service and `import-model` never do (tested).
+  - An administrator needs nothing but the packages: no Python, Go or gcc.
+  - What `import-model` cannot be sure of is an error or a note, never a guess:
+    a wrong tokenizer, padding or preprocessing only shows as bad results.
+  - ONNX Runtime stays at 1.28.0, and `onnxruntime_go` below v1.33: later
+    official builds send telemetry to Microsoft by default.
+  - It reads the picture that the director has decoded anyway; do not decode
+    another. One thread, no spinning, no queue, no allocation for each picture.
+  - Never log a result or a score.
+  - Changing `Prompts` or `Activities` makes every administrator run
+    `fetch-model` or `import-model` again: `LoadModel` refuses a directory made
+    with others (`PromptsSHA256`). Mention it in the release. Choose prompts and
+    limits with one set of pictures and judge them with another.
 - **System tests** (`systemtest/`) live in their own module, so that the
   client library stays out of `server/go.mod`. They talk to the camera with
   an independent ONVIF library, never with our own code or hand-written SOAP,

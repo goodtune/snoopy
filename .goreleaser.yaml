@@ -4,6 +4,12 @@ version: 2
 # so the project name cannot be inferred.
 project_name: snoopy
 
+# The library that snoopy-camera loads if activity classification is on. It is
+# not in git; the script checks what it downloads.
+before:
+  hooks:
+    - ./scripts/fetch-onnxruntime.sh
+
 # Builds: the recorder (user service), the attestor (root system service), the
 # hub and the camera (system services, dynamic user). All four are archived and packaged
 # together (archives and nfpms list every id).
@@ -50,8 +56,18 @@ builds:
     dir: server
     main: ./cmd/snoopy-camera
     binary: snoopy-camera
-    env: *build_env
-    flags: *build_flags
+    # The only program with C code: it loads ONNX Runtime. Needs gcc, and
+    # gcc-aarch64-linux-gnu for arm64. The other tags keep Go's own resolver
+    # and user lookup, as in the programs without cgo.
+    env:
+      - CGO_ENABLED=1
+      - CC={{ if eq .Arch "arm64" }}aarch64-linux-gnu-gcc{{ else }}gcc{{ end }}
+    flags:
+      - -trimpath
+      - -tags=onnx,netgo,osusergo
+    hooks:
+      post:
+        - ./scripts/check-glibc.sh "{{ .Path }}" 2.34
     mod_timestamp: "{{ .CommitTimestamp }}"
     ldflags: *build_ldflags
     targets: *build_targets
@@ -102,6 +118,19 @@ archives:
       - src: docs/telemetry.md
         strip_parent: true
       - assets/snoopy-500.jpg
+      # To /usr/lib/snoopy/libonnxruntime.so for activity classification
+      - src: "build/onnxruntime/{{ .Arch }}/libonnxruntime.so"
+        dst: onnxruntime
+        strip_parent: true
+      - src: "build/onnxruntime/{{ .Arch }}/LICENSE"
+        dst: onnxruntime
+        strip_parent: true
+      - src: "build/onnxruntime/{{ .Arch }}/ThirdPartyNotices.txt"
+        dst: onnxruntime
+        strip_parent: true
+      # The licence of the model that snoopy-camera fetch-model downloads
+      - src: server/internal/camera/activity/modeldir/TinyCLIP-LICENSE.txt
+        dst: tinyclip/LICENSE
 
 # Linux packages (RPM and Debian)
 nfpms:
@@ -228,6 +257,26 @@ nfpms:
         file_info:
           mode: 0644
 
+      # ONNX Runtime (MIT), which snoopy-camera loads only if activity
+      # classification is on. The model, TinyCLIP (MIT), is not included:
+      # snoopy-camera fetch-model downloads it.
+      - src: "build/onnxruntime/{{ .Arch }}/libonnxruntime.so"
+        dst: /usr/lib/snoopy/libonnxruntime.so
+        file_info:
+          mode: 0755
+      - src: "build/onnxruntime/{{ .Arch }}/LICENSE"
+        dst: /usr/share/licenses/snoopy/onnxruntime/LICENSE
+        file_info:
+          mode: 0644
+      - src: "build/onnxruntime/{{ .Arch }}/ThirdPartyNotices.txt"
+        dst: /usr/share/licenses/snoopy/onnxruntime/ThirdPartyNotices.txt
+        file_info:
+          mode: 0644
+      - src: server/internal/camera/activity/modeldir/TinyCLIP-LICENSE.txt
+        dst: /usr/share/licenses/snoopy/tinyclip/LICENSE
+        file_info:
+          mode: 0644
+
     # Scripts
     scripts:
       postinstall: scripts/postinstall.sh
@@ -236,6 +285,22 @@ nfpms:
     # Dependencies
     recommends:
       - ffmpeg
+
+    # snoopy-camera is linked to glibc (checked at build time by
+    # scripts/check-glibc.sh), and ONNX Runtime also to libstdc++.
+    overrides:
+      deb:
+        dependencies:
+          - libc6 (>= 2.34)
+        recommends:
+          - ffmpeg
+          - libstdc++6
+      rpm:
+        dependencies:
+          - glibc >= 2.34
+        recommends:
+          - ffmpeg
+          - libstdc++
 
     # RPM-specific
     rpm:

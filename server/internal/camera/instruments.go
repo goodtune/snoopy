@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
+	"snoopy/internal/camera/activity"
 	"snoopy/internal/telemetry"
 )
 
@@ -39,6 +41,10 @@ type instruments struct {
 	videoBytes      metric.Int64Counter
 	framesDropped   metric.Int64Counter
 
+	activities        metric.Int64Counter
+	activitySkipped   metric.Int64Counter
+	inferenceDuration metric.Float64Histogram
+
 	// For the gauges. The functions are set while the parts are put
 	// together, before observe.
 	shown            atomic.Pointer[string]
@@ -59,7 +65,25 @@ func newInstruments(t *telemetry.Telemetry) *instruments {
 	in.encoderRestarts = counter("snoopy.camera.encoder.restarts", "{restart}", "Times that the video encoder ended and was started again")
 	in.videoBytes = counter("snoopy.camera.video.bytes", "By", "Video written to the disk")
 	in.framesDropped = counter("snoopy.camera.video.frames.dropped", "{frame}", "Frames not saved because the disk was too slow")
+	in.activities = counter("snoopy.camera.activity.classifications", "{classification}", "Completed classifications of the screen, by activity")
+	in.activitySkipped = counter("snoopy.camera.activity.skipped", "{sample}", "Samples of the screen for which the model did not run, by reason")
+	in.inferenceDuration, _ = t.Meter.Float64Histogram("snoopy.camera.activity.inference.duration", metric.WithUnit("s"),
+		metric.WithDescription("Time that the model took for one picture"),
+		metric.WithExplicitBucketBoundaries(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.15, 0.25, 0.5, 1))
 	return in
+}
+
+// Classified, Inferred and Skipped implement activity.Metrics.
+func (in *instruments) Classified(a activity.Activity) {
+	in.activities.Add(context.Background(), 1, metric.WithAttributes(attribute.String("activity", string(a))))
+}
+
+func (in *instruments) Inferred(d time.Duration) {
+	in.inferenceDuration.Record(context.Background(), d.Seconds())
+}
+
+func (in *instruments) Skipped(why activity.Skip) {
+	in.activitySkipped.Add(context.Background(), 1, metric.WithAttributes(attribute.String("reason", string(why))))
 }
 
 // observe starts reporting the gauges.

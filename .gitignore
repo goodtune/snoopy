@@ -2,8 +2,12 @@
 /server/snoopy
 /server/snoopy-attest
 
-# GoReleaser output
+# GoReleaser output and input (scripts/fetch-onnxruntime.sh)
 dist/
+/build/
+
+# Models are never committed
+*.onnx
 
 # Go build artifacts
 *.exe
