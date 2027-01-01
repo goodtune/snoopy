@@ -5,7 +5,7 @@
 # Notes for contributors and agents
 
 `README.md` is the single user-facing document (what Snoopy is, install,
-flags, security, upgrading, mobile app, release secrets). This file covers how
+flags, security, upgrading). This file covers how
 the repository is put together and the conventions to follow. Do not
 duplicate README content here.
 
@@ -53,10 +53,9 @@ duplicate README content here.
 | `docs/attestation.md` | Attestor threat model, checks, states, **normative heartbeat protocol**, runbook; packaged to `/usr/share/doc/snoopy/` |
 | `scripts/` | nfpm post-install (prints how to enable; never enables) / pre-remove (global disable on erase) scripts |
 | `.goreleaser.yaml` | Release build (`dir: server`, builds `snoopy`, `snoopy-attest`, `snoopy-hub` and `snoopy-camera`): tar.gz, rpm, deb; changelog disabled |
-| `mobile/` | Flutter app; platforms: android, ios, macos. Code in `mobile/lib/{models,screens,services,widgets}` |
-| `assets/`, `mobile/assets/` | Images, stored in Git LFS (CI checkouts use `lfs: true`) |
-| `.github/workflows/` | `server.yml`, `mobile.yml` (CI), `release.yml` (tag-driven release) |
-| `renovate.json` | Renovate dependency updates (gomod, pub, gradle, GitHub Actions, Flutter version) |
+| `assets/` | Images, stored in Git LFS (CI checkouts use `lfs: true`) |
+| `.github/workflows/` | `server.yml` (CI), `release.yml` (tag-driven release) |
+| `renovate.json` | Renovate dependency updates (gomod, GitHub Actions) |
 
 ## Build and test
 
@@ -83,16 +82,6 @@ System tests (run from `systemtest/`; need ffmpeg, not a desktop):
 ```bash
 go vet -tags system ./...
 ./run-local.sh
-```
-
-Mobile (run from `mobile/`):
-
-```bash
-flutter pub get
-dart format --set-exit-if-changed .
-flutter analyze --fatal-infos
-flutter test
-flutter build apk --debug
 ```
 
 Packages: `goreleaser check` and
@@ -319,10 +308,6 @@ A single `vX.Y.Z` tag releases the whole monorepo:
 2. GoReleaser appends the server artifacts and install instructions to that
    release (`release.mode: append`); its own changelog is disabled so the
    notes are not duplicated.
-3. The `android` job then builds the APK with `--build-name` from the tag and
-   uploads `snoopy_<version>_android.apk` to the same release. It signs with
-   the `ANDROID_*` secrets when present (see README), otherwise the APK is
-   debug-signed.
 
 Pre-1.0, minor versions may change flags and endpoints; call this out in the
 commit message (`feat!:` / `BREAKING CHANGE:`).

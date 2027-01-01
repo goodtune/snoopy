@@ -25,8 +25,6 @@ It has four parts, all in one package:
   desktops that vouches that the screen is being recorded
   ([snoopy-attest](#supervised-desktops-snoopy-attest)).
 
-There is also a **mobile app** (`mobile/`, Flutter).
-
 Typical uses: activity logs, monitoring a kiosk or unattended machine, or
 capturing long-running screen activity without manual effort.
 
@@ -57,9 +55,6 @@ capturing long-running screen activity without manual effort.
   Install with `sudo dnf install ffmpeg` or `sudo apt install ffmpeg`.
 - Avahi daemon, optional: `snoopy-camera` uses it to announce itself to
   `snoopy-hub`.
-
-**Mobile app**: Android (APK attached to each GitHub release), or iOS/macOS
-built from source.
 
 ## Install
 
@@ -154,6 +149,10 @@ goes on as before, without any change. To keep watching:
    their command-line flags, which a later release may refuse.
 5. Delete what is left of the web page's pictures in each user's home:
    `rm -r ~/.cache/snoopy/images`.
+
+The mobile app is discontinued. The last release with an Android APK is 0.6.0,
+and the app does not work with 0.7.0 desktops, which ask for a sign-in: use
+[snoopy-hub](docs/hub.md) in the phone's browser.
 
 Several people can now be logged in to one computer: each has a recorder, and
 none of them needs a port that another one has.
@@ -370,38 +369,6 @@ sudo systemctl enable --now snoopy-hub.service   # then open https://<host>/
 See [docs/hub.md](docs/hub.md) for configuration, TLS options, firewall
 ports, security notes and the hub's API.
 
-## Mobile app
-
-> [!NOTE]
-> The app finds servers over mDNS, which needs the server
-> [exposed on the LAN](#expose-on-the-lan) (`SNOOPY_ADDR=0.0.0.0`). With the
-> default loopback bind (`127.0.0.1`) the server is neither reachable from the
-> phone nor advertised.
-
-**Install (Android):** download `snoopy_<version>_android.apk` from the
-[releases page](https://github.com/goodtune/snoopy/releases) and open it on
-the device (allow installing from unknown sources). If a release was built
-without the signing secrets, its APK is debug-signed: it installs fine, but
-you must uninstall a differently signed build first.
-
-**Use:**
-
-1. The selector screen lists Snoopy servers found via mDNS/Bonjour. The server
-   must be [exposed on the LAN](#expose-on-the-lan) (with the default
-   `127.0.0.1` bind it is neither reachable nor advertised), and the phone must
-   be on the same network segment.
-2. Tap a server to open the full-screen viewer. New frames arrive over SSE
-   (the app reconnects with backoff if the stream drops, and closes the
-   connection when you leave the viewer) and are cached on the device; swipe to move through history and save a frame to
-   the photo library.
-3. The cleanup screen shows cached frames per server and deletes them.
-
-**Permissions:** local network access (Bonjour/mDNS discovery; iOS prompts for
-this), Wi-Fi multicast (Android), and photo library or storage access (only
-when saving to the gallery).
-
-The app identifier is `network.touchtechnology.snoopy`.
-
 ## Development
 
 Repository layout:
@@ -414,7 +381,6 @@ server/     The recorder (module root: go.mod, main.go, snoopy.service),
 systemtest/ System tests of a running snoopy-camera (own Go module)
 docs/       attestation.md (snoopy-attest design and runbook), hub.md and
             camera.md (snoopy-hub and snoopy-camera guides), all packaged
-mobile/     Flutter app (android, ios, macos)
 scripts/    Package install/remove scripts used by GoReleaser
 assets/     Logo and shared images (Git LFS)
 .github/    CI and release workflows
@@ -434,27 +400,16 @@ golangci-lint run              # config in server/.golangci.yml
 **System tests** of `snoopy-camera` with an independent ONVIF client, here or
 against a real desktop: see [`systemtest/README.md`](systemtest/README.md).
 
-**Mobile** (Flutter 3.47.9 or newer; see [`mobile/README.md`](mobile/README.md) for
-release builds, signing and permissions):
-
-```bash
-cd mobile
-flutter pub get
-flutter test
-flutter run
-```
-
 **Packages** locally: `goreleaser release --snapshot --clean --skip=publish`
 from the repository root writes the tarballs, rpm and deb to `dist/`.
 
 CI (`.github/workflows/`) runs gofmt, vet, tests, golangci-lint, govulncheck,
-the system tests and a GoReleaser snapshot for server changes, and format, analyze, tests and
-an Android debug build for mobile changes. Dependencies are kept current by
+the system tests and a GoReleaser snapshot. Dependencies are kept current by
 Renovate (`renovate.json`).
 
 ## Releasing
 
-Snoopy is pre-1.0: flags, endpoints and app behaviour may change between minor
+Snoopy is pre-1.0: flags and endpoints may change between minor
 versions.
 
 1. Use [Conventional Commits](https://www.conventionalcommits.org/)
@@ -462,17 +417,7 @@ versions.
 2. Create the release from `main` (this creates the tag and triggers the
    `release` workflow): `gh release create v0.1.0 --target main --generate-notes`
 3. GoReleaser appends the server tarballs, rpm, deb, checksums and install
-   instructions to that release, then the Android APK is attached to it.
-
-To sign the APK with a release key, set these repository secrets (otherwise
-the APK is debug-signed and suitable only for sideloading):
-
-| Secret | Contents |
-| --- | --- |
-| `ANDROID_KEYSTORE_BASE64` | The upload keystore (`.jks`), base64-encoded (`base64 -w0 upload-keystore.jks`) |
-| `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
-| `ANDROID_KEY_ALIAS` | Key alias |
-| `ANDROID_KEY_PASSWORD` | Key password |
+   instructions to that release.
 
 ## License
 
