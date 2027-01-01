@@ -308,6 +308,20 @@ func TestDirectorShowsOnlyTheUserOnTheScreen(t *testing.T) {
 	}
 }
 
+// stopAndWait ends what runs in the background before the test returns: it
+// logs to the test, which panics once the test is over.
+func stopAndWait(t *testing.T, cancel func(), running *sync.WaitGroup) {
+	t.Helper()
+	cancel()
+	done := make(chan struct{})
+	go func() { defer close(done); running.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Error("still running after the test")
+	}
+}
+
 // Two people are logged in, each with a recorder that stays connected while
 // the other uses the computer. Only the one on the screen is shown.
 func TestTwoRecorders(t *testing.T) {
@@ -320,8 +334,13 @@ func TestTwoRecorders(t *testing.T) {
 	var uid atomic.Uint32 // of the next to connect
 	src.peerUID = func(*net.UnixConn) (uint32, error) { return uid.Load(), nil }
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	go func() { _ = src.serve(ctx, l) }()
+	var running sync.WaitGroup
+	defer func() {
+		stopAndWait(t, cancel, &running)
+		// serve does not wait for its connections, which log too.
+		until(t, "the connections to end", func() bool { src.mu.Lock(); defer src.mu.Unlock(); return src.total == 0 })
+	}()
+	running.Go(func() { _ = src.serve(ctx, l) })
 
 	// Alice's screen is grey, Bob's white.
 	type desktop struct {
@@ -350,10 +369,11 @@ func TestTwoRecorders(t *testing.T) {
 	for _, u := range []uint32{1000, 1001} {
 		uid.Store(u)
 		d := desks[u]
-		go frames.Sender{
+		sender := frames.Sender{
 			Socket: path, Every: time.Millisecond, Retry: 10 * time.Millisecond, Log: telemetry.Logf(t.Logf),
 			Latest: func() ([]byte, uint64) { return d.shot, d.seq.Load() },
-		}.Run(ctx)
+		}
+		running.Go(func() { sender.Run(ctx) })
 		record(u)
 	}
 
@@ -476,16 +496,18 @@ func TestCamera(t *testing.T) {
 	who.set(&logind.Session{UID: uint32(os.Getuid()), Name: "alex", Class: "user"}, nil) //nolint:gosec // a uid
 
 	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
+	var running sync.WaitGroup
+	defer stopAndWait(t, cancel, &running)
 	done := make(chan error, 1)
-	go func() { done <- run(ctx, cfg, Options{Version: "test", Telemetry: testInstruments(t).Telemetry}, who) }()
+	running.Go(func() { done <- run(ctx, cfg, Options{Version: "test", Telemetry: testInstruments(t).Telemetry}, who) })
 	shot := screenshot(t, 640, 360, image.Rect(0, 0, 640, 180))
 	saved := make(chan struct{}, 100)
-	go frames.Sender{
+	sender := frames.Sender{
 		OnSaved: func() { saved <- struct{}{} },
 		Socket:  cfg.Socket, Every: 100 * time.Millisecond, Retry: 100 * time.Millisecond, Log: telemetry.Logf(t.Logf),
 		Latest: func() ([]byte, uint64) { return shot, uint64(time.Now().UnixMilli() / 500) }, //nolint:gosec // positive
-	}.Run(ctx)
+	}
+	running.Go(func() { sender.Run(ctx) })
 
 	url := func(pw string) string { return fmt.Sprintf("rtsp://viewer:%s@127.0.0.1:%d/main", pw, cfg.RTSPPort) }
 	probe := func(pw string) (string, error) {

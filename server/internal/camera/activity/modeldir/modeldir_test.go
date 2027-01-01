@@ -32,8 +32,10 @@ func offline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = l.Close() })
+	done := make(chan struct{})
+	t.Cleanup(func() { _ = l.Close(); <-done }) // it reports to the test
 	go func() {
+		defer close(done)
 		for {
 			c, err := l.Accept()
 			if err != nil {

@@ -290,9 +290,17 @@ func TestRunIssuesThenRenews(t *testing.T) {
 	// 3s certificates renew after 2s.
 	_, iss, _ := setup(t, 3*time.Second, "hub.example.net")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
 	got := make(chan *tls.Certificate, 4)
-	go iss.Run(ctx, func(c *tls.Certificate) { got <- c })
+	done := make(chan struct{})
+	go func() { defer close(done); iss.Run(ctx, func(c *tls.Certificate) { got <- c }) }()
+	defer func() { // Run logs to the test, so it must not outlive it
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("Run did not stop")
+		}
+	}()
 	first := <-got
 	second := <-got
 	if first.Leaf.Equal(second.Leaf) || !second.Leaf.NotAfter.After(first.Leaf.NotAfter) {
