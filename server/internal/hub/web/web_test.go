@@ -17,6 +17,7 @@ import (
 	"snoopy/internal/hub/hubtest"
 	"snoopy/internal/hub/registry"
 	"snoopy/internal/hub/upstream"
+	"snoopy/internal/telemetry"
 )
 
 type env struct {
@@ -36,7 +37,7 @@ func setup(t *testing.T, o Options) *env {
 	reg.AddStatic([]registry.StaticEntry{{Name: "alice", Host: host, Port: port, RTSPPort: 8554}})
 	id := registry.ID("alice", host)
 	reg.ReportProbe(id, true)
-	m := upstream.New(reg.Get, registry.NewHTTPClient(time.Second, time.Second), t.Logf)
+	m := upstream.New(reg.Get, registry.NewHTTPClient(time.Second, time.Second), telemetry.Logf(t.Logf))
 	m.MinBackoff = 10 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

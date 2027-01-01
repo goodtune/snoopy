@@ -7,6 +7,8 @@
 package registry
 
 import (
+	"fmt"
+	"log/slog"
 	"maps"
 	"net"
 	"net/netip"
@@ -137,16 +139,16 @@ type Registry struct {
 	entries map[string]*entry
 	byKey   map[discovery.Key]string
 	subs    map[chan Change]struct{}
-	logf    func(string, ...any)
+	log     *slog.Logger
 }
 
-// New returns an empty registry. now may be nil (time.Now); logf may be nil.
-func New(now func() time.Time, logf func(string, ...any)) *Registry {
+// New returns an empty registry. now may be nil (time.Now); log may be nil.
+func New(now func() time.Time, log *slog.Logger) *Registry {
 	if now == nil {
 		now = time.Now
 	}
-	if logf == nil {
-		logf = func(string, ...any) {}
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
 	}
 	return &Registry{
 		FailThreshold: DefaultFailThreshold,
@@ -155,7 +157,7 @@ func New(now func() time.Time, logf func(string, ...any)) *Registry {
 		entries:       map[string]*entry{},
 		byKey:         map[discovery.Key]string{},
 		subs:          map[chan Change]struct{}{},
-		logf:          logf,
+		log:           log,
 	}
 }
 
@@ -292,7 +294,7 @@ func (r *Registry) found(s discovery.Sighting) {
 	now := r.now()
 	e, ok := r.entries[id]
 	if ok && e.svc.Source != SourceMDNS {
-		r.logf("Ignoring mDNS service %q on %q: a static entry has the same id %s", s.Name, s.Host, id)
+		r.log.Warn(fmt.Sprintf("Ignoring mDNS service %q on %q: a static entry has the same id %s", s.Name, s.Host, id), "desktop", s.Name)
 		return
 	}
 	r.byKey[s.Key] = id

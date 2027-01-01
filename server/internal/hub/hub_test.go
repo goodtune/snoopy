@@ -23,6 +23,7 @@ import (
 	"snoopy/internal/hub/discovery"
 	"snoopy/internal/hub/hubtest"
 	"snoopy/internal/hub/registry"
+	"snoopy/internal/telemetry"
 )
 
 func lookup(m map[string]string) func(string) (string, bool) {
@@ -259,7 +260,7 @@ func TestCertReload(t *testing.T) {
 	dir := t.TempDir()
 	cp, kp := writePair(t, dir, "first.example")
 	var logs syncBuf
-	src, err := newFileCertSource(cp, kp, logs.logf)
+	src, err := newFileCertSource(cp, kp, telemetry.Logf(logs.logf))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +297,7 @@ func TestCertReload(t *testing.T) {
 	hup <- os.Interrupt
 	waitFor(t, func() bool { return cn() == "third.example" })
 
-	if _, err := newFileCertSource(filepath.Join(dir, "none.pem"), kp, logs.logf); err == nil {
+	if _, err := newFileCertSource(filepath.Join(dir, "none.pem"), kp, telemetry.Logf(logs.logf)); err == nil {
 		t.Fatal("missing certificate accepted")
 	}
 }
@@ -345,7 +346,7 @@ func startRun(t *testing.T, c Config) runResult {
 	ready := make(chan [2]net.Addr, 1)
 	errc := make(chan error, 1)
 	go func() {
-		errc <- Run(ctx, c, Options{Logf: logs.logf, Browser: idleBrowser{}, Ready: func(a, r net.Addr) { ready <- [2]net.Addr{a, r} }})
+		errc <- Run(ctx, c, Options{Telemetry: telemetry.Nop(telemetry.Logf(logs.logf)), Browser: idleBrowser{}, Ready: func(a, r net.Addr) { ready <- [2]net.Addr{a, r} }})
 	}()
 	select {
 	case a := <-ready:
@@ -492,7 +493,7 @@ func TestRunListenError(t *testing.T) {
 	defer func() { _ = ln.Close() }()
 	port := ln.Addr().(*net.TCPAddr).Port
 	err = Run(context.Background(), Config{Addr: "127.0.0.1", PlainHTTP: true, HTTPPort: port, ProbeInterval: time.Second},
-		Options{Logf: func(string, ...any) {}, Browser: idleBrowser{}})
+		Options{Telemetry: telemetry.Nop(telemetry.Logf(t.Logf)), Browser: idleBrowser{}})
 	if err == nil {
 		t.Fatal("binding a used port must fail")
 	}

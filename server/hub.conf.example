@@ -68,3 +68,11 @@
 
 # Where the self-signed certificate is kept (the unit's StateDirectory).
 #SNOOPY_HUB_STATE_DIR=/var/lib/snoopy-hub
+
+# Telemetry (optional; see /usr/share/doc/snoopy/telemetry.md): metrics, logs
+# and traces for an OpenTelemetry collector, for example Grafana Alloy on this
+# computer. Off until an endpoint is set. Other standard OTEL_* variables work
+# too; only OTLP over HTTP is supported.
+#OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+#OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=home
+#OTEL_LOGS_EXPORTER=none

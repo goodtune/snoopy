@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"net"
 	"os"
@@ -39,7 +40,7 @@ const (
 // user-supplied files when they change.
 type certSource struct {
 	certFile, keyFile string
-	logf              func(string, ...any)
+	log               *slog.Logger
 
 	mu      sync.RWMutex
 	cert    *tls.Certificate
@@ -71,8 +72,8 @@ func (c *certSource) fileModTime() time.Time {
 }
 
 // newFileCertSource loads a user-supplied certificate and key.
-func newFileCertSource(certFile, keyFile string, logf func(string, ...any)) (*certSource, error) {
-	c := &certSource{certFile: certFile, keyFile: keyFile, logf: logf}
+func newFileCertSource(certFile, keyFile string, log *slog.Logger) (*certSource, error) {
+	c := &certSource{certFile: certFile, keyFile: keyFile, log: log}
 	if err := c.reload(); err != nil {
 		return nil, err
 	}
@@ -111,9 +112,9 @@ func (c *certSource) watch(ctx context.Context, interval time.Duration, hup <-ch
 			}
 		}
 		if err := c.reload(); err != nil {
-			c.logf("TLS certificate reload failed, keeping the previous one: %v", err)
+			c.log.Error(fmt.Sprintf("TLS certificate reload failed, keeping the previous one: %v", err))
 		} else {
-			c.logf("TLS certificate reloaded from %s", c.certFile)
+			c.log.Info(fmt.Sprintf("TLS certificate reloaded from %s", c.certFile))
 		}
 	}
 }

@@ -22,6 +22,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"snoopy/internal/telemetry"
 )
 
 // fakeCA is a minimal RFC 8555 server: it ignores JWS signatures, validates
@@ -207,7 +209,7 @@ func logf(t *testing.T) func(string, ...any) {
 func setup(t *testing.T, lifetime time.Duration, domains ...string) (*fakeCA, *Issuer, string) {
 	ca := newFakeCA(t, lifetime)
 	dir := t.TempDir()
-	iss, err := New(Config{DirectoryURL: ca.url("/directory"), Domains: domains, Dir: dir, Logf: logf(t), Email: "ops@example.net"})
+	iss, err := New(Config{DirectoryURL: ca.url("/directory"), Domains: domains, Dir: dir, Log: telemetry.Logf(logf(t)), Email: "ops@example.net"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +242,7 @@ func TestObtainStoresAndReusesCertificate(t *testing.T) {
 	}
 
 	// A new Issuer on the same directory reuses the account and certificate.
-	again, err := New(Config{DirectoryURL: ca.url("/directory"), Domains: []string{"hub.example.net", "alt.example.net"}, Dir: dir, Logf: logf(t)})
+	again, err := New(Config{DirectoryURL: ca.url("/directory"), Domains: []string{"hub.example.net", "alt.example.net"}, Dir: dir, Log: telemetry.Logf(logf(t))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +250,7 @@ func TestObtainStoresAndReusesCertificate(t *testing.T) {
 		t.Fatal("cached certificate not reused")
 	}
 	// ...but not for a different set of names.
-	other, _ := New(Config{DirectoryURL: ca.url("/directory"), Domains: []string{"new.example.net"}, Dir: dir, Logf: logf(t)})
+	other, _ := New(Config{DirectoryURL: ca.url("/directory"), Domains: []string{"new.example.net"}, Dir: dir, Log: telemetry.Logf(logf(t))})
 	if other.Certificate() != nil {
 		t.Fatal("cached certificate reused for other names")
 	}

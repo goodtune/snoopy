@@ -8,6 +8,8 @@ package discovery
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 )
@@ -66,8 +68,8 @@ type Browser interface {
 // Supervise runs b until ctx is done, restarting it with exponential
 // backoff (minBackoff doubling to maxBackoff, reset after a run that lasted
 // longer than maxBackoff). After every run it emits Reset. Errors are
-// logged through logf, repeated identical errors only once.
-func Supervise(ctx context.Context, b Browser, emit func(Event), logf func(string, ...any), minBackoff, maxBackoff time.Duration) {
+// logged through log, repeated identical errors only once.
+func Supervise(ctx context.Context, b Browser, emit func(Event), log *slog.Logger, minBackoff, maxBackoff time.Duration) {
 	backoff := minBackoff
 	lastErr := ""
 	for {
@@ -85,7 +87,7 @@ func Supervise(ctx context.Context, b Browser, emit func(Event), logf func(strin
 			msg = err.Error()
 		}
 		if msg != lastErr {
-			logf("mDNS discovery unavailable (%s); retrying, static entries keep working", msg)
+			log.Warn(fmt.Sprintf("mDNS discovery unavailable (%s); retrying, static entries keep working", msg))
 			lastErr = msg
 		}
 		t := time.NewTimer(backoff)
