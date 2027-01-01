@@ -149,8 +149,11 @@ snoopy.service`. To keep watching:
    `SNOOPY_RTSP_*`. Until then the recorder ignores them, whatever their
    value, and names them in one warning when it starts. The same goes for
    their command-line flags, which a later release may refuse.
-5. Delete what is left of the web page's pictures in each user's home:
-   `rm -r ~/.cache/snoopy/images`.
+
+The pictures that the web page left in `~/.cache/snoopy/images` need no
+attention: each user's recorder deletes them when it starts, and the directory
+if nothing else is in it. Recordings, other files there and a directory that is
+a symbolic link are left alone.
 
 The mobile app is discontinued. The last release with an Android APK is 0.6.0,
 and the app does not work with 0.7.0 desktops, which ask for a sign-in: use

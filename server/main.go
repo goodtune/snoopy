@@ -177,10 +177,10 @@ func run(o options) error {
 // record records through a and b until ctx is done, and meanwhile offers the
 // live picture to snoopy-camera.
 func record(ctx context.Context, o options, events sessionEvents, a, b screencaster) error {
+	home, homeErr := os.UserHomeDir()
 	if o.outDir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return fmt.Errorf("UserHomeDir: %w", err)
+		if homeErr != nil {
+			return fmt.Errorf("UserHomeDir: %w", homeErr)
 		}
 		o.outDir = filepath.Join(home, ".cache", "snoopy", "video")
 	}
@@ -205,6 +205,9 @@ func record(ctx context.Context, o options, events sessionEvents, a, b screencas
 		defer func() { c.sweep(time.Now(), true) }() // after the helpers have ended
 	}
 	defer func() { cancel(); helpers.Wait() }()
+	if homeErr == nil {
+		helpers.Go(func() { removeOldPictures(ctx, oldPicturesDir(home), o.outDir, log.Printf) })
+	}
 
 	// The recording is decoded only for snoopy-camera.
 	if o.cameraSocket == "" {

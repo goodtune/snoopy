@@ -21,6 +21,7 @@ duplicate README content here.
 | `server/config.go` | Flags and their `SNOOPY_*` env defaults (`envDefaults`, incl. `bool`), managed mode (`loadManagedFile`, pure `resolveConfig`), settings that no longer exist (`removedFlags`) |
 | `server/record.go` | Screencast loop (`recordLoop`, `recorder.begin`/`answered`, `screencaster`), restart/backoff and stall detection |
 | `server/cleanup.go` | `cleaner` and `savedLog`: with `-keep-recordings=false`, deletes a recording once snoopy-camera has reported all of it as saved |
+| `server/oldpictures.go` | `removeOldPictures`: at startup, in the background, deletes the web page's pictures that versions before 0.7.0 left in `~/.cache/snoopy/images`; only names they used |
 | `server/events.go` | Session events (`sessionEvents`): lock/unlock, resume, screencast `Error`, from D-Bus signals |
 | `server/greeter.go` | Session check at startup: greeter-only or text-only (`tty`) sessions mean exit 0 (pure `greeterOnly`/`textOnly`/`skipReason` over `userSessionSource`, backed by `internal/attest/logind`) |
 | `server/snoopy.service` | systemd **user** unit, installed to `/usr/lib/systemd/user/`; reads optional `EnvironmentFile`s `/etc/snoopy/snoopy.conf` and `%h/.config/snoopy/snoopy.conf` |

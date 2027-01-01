@@ -193,6 +193,7 @@ func TestRecordsWithoutCamera(t *testing.T) {
 				}
 			}
 			t.Setenv("PATH", bin)
+			t.Setenv("HOME", t.TempDir()) // old pictures are removed from there
 			dir := t.TempDir()
 			a, b, _ := newFakePair()
 			a.file = filepath.Join(dir, "a.webm")
