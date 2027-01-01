@@ -63,3 +63,12 @@
 #SNOOPY_RTSP_PASSWORD=
 # Frames taller than this are scaled down (aspect kept); 0 keeps the source.
 #SNOOPY_RTSP_MAX_HEIGHT=1080
+
+# snoopy-camera (a separate system service, see camera.md) shows the screen
+# to a video recorder as an ONVIF camera. While it is running it gets the
+# pictures over this local socket; "none" sends it nothing.
+#SNOOPY_CAMERA_SOCKET=/run/snoopy-camera/frames.sock
+# snoopy-camera also saves the video where the user cannot delete it, at one
+# new picture a second. With 0, each recording above is deleted once all of it
+# has been saved there. Recordings from before snoopy started are never touched.
+#SNOOPY_KEEP_RECORDINGS=1

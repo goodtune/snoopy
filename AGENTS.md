@@ -13,7 +13,7 @@ duplicate README content here.
 
 | Path | What lives there |
 | --- | --- |
-| `server/` | Go module root (`go.mod`, `main.go`, tests, `.golangci.yml`, all units and example configs); one module, three binaries |
+| `server/` | Go module root (`go.mod`, `main.go`, tests, `.golangci.yml`, all units and example configs); one module, four binaries |
 | `server/main.go` | `realMain`/`run`, Avahi advertisement (pure `advertisedServices`, `txtRecords`; one entry group), capture loop (publishes the follower's newest frame to the page and a `frameHub`), image cache, HTTP handlers (`newHTTPHandler`) |
 | `server/follow.go` | `frameFollower`: one ffmpeg per segment decodes the growing recording for the live view; reopens a replaced file |
 | `server/mp4tail.go` | `tailRecording`/`tailMP4`: feeds a growing recording to that ffmpeg's pipe, with MP4 fragments put index first |
@@ -22,6 +22,7 @@ duplicate README content here.
 | `server/rtsp.go` | Optional RTSP stream: `rtspConfig`, `frameHub`, encoder selection (`parseEncoders`, `encoderCandidates`), `ffmpegArgs`, access-unit splitters, supervised encoder (`rtspStreamer.supervise`), gortsplib server handler |
 | `server/config.go` | Flags and their `SNOOPY_*` env defaults (`envDefaults`, incl. `bool`), managed mode (`loadManagedFile`, pure `resolveConfig`) |
 | `server/record.go` | Screencast loop (`recordLoop`, `recorder.begin`/`answered`, `screencaster`), restart/backoff and stall detection |
+| `server/cleanup.go` | `cleaner` and `savedLog`: with `-keep-recordings=false`, deletes a recording once snoopy-camera has reported all of it as saved |
 | `server/events.go` | Session events (`sessionEvents`): lock/unlock, resume, screencast `Error`, from D-Bus signals |
 | `server/greeter.go` | Session check at startup: greeter-only or text-only (`tty`) sessions mean exit 0 (pure `greeterOnly`/`textOnly`/`skipReason` over `userSessionSource`, backed by `internal/attest/logind`) |
 | `server/snoopy.service` | systemd **user** unit, installed to `/usr/lib/systemd/user/`; reads optional `EnvironmentFile`s `/etc/snoopy/snoopy.conf` and `%h/.config/snoopy/snoopy.conf` |
@@ -41,10 +42,18 @@ duplicate README content here.
 | `server/internal/hub/hubtest` | Fake snoopy desktop (`httptest`) for the hub's tests |
 | `server/snoopy-hub.service` | systemd **system** unit (`DynamicUser=yes`, `CAP_NET_BIND_SERVICE` only), installed to `/usr/lib/systemd/system/`, never enabled by the package |
 | `server/hub.conf.example` | Commented `SNOOPY_HUB_*` settings; packaged to `/usr/share/doc/snoopy/` and at the tarball root; every flag must appear in it (tested) |
+| `server/cmd/snoopy-camera/` | Camera CLI (`realMain`, `-version`); exit 0 on signal/-help/-version, 1 runtime error, 2 usage/config error |
+| `server/internal/camera/` | Camera config (`SNOOPY_CAMERA_*`, `ParseConfig`), `source` (frame socket, newest picture per uid), `director` (what is shown: screen, slate or dashboard; motion), `webAPI` (the picture for snoopy-hub, same routes as the recorder), `advertise` (Avahi), `store` (saved video), `metrics`/`dashboard` (the idle picture), picture fitting and stamping, supervised H.264 encoder, RTSP server, `Run` |
+| `server/internal/camera/frames` | Frame socket protocol and `Sender`, the recorder's side of it |
+| `server/internal/camera/onvif` | ONVIF device, media and PullPoint event services, WS-UsernameToken and HTTP Digest sign-in, WS-Discovery |
+| `server/internal/digest` | HTTP Digest shared by snoopy-camera (server) and snoopy-hub (`Transport`, client) |
+| `server/snoopy-camera.service` | systemd **system** unit (`DynamicUser=yes`), installed to `/usr/lib/systemd/system/`, never enabled by the package; needs `/etc/snoopy/camera.conf` |
+| `server/camera.conf.example` | Commented `SNOOPY_CAMERA_*` settings; packaged to `/usr/share/doc/snoopy/` and at the tarball root; every flag must appear in it (tested) |
+| `docs/camera.md` | Camera guide (adopting in UniFi Protect, settings, firewall, security, troubleshooting); packaged to `/usr/share/doc/snoopy/` |
 | `docs/hub.md` | Hub guide (deployment, configuration table, TLS, firewall, security, API); packaged to `/usr/share/doc/snoopy/` |
 | `docs/attestation.md` | Attestor threat model, checks, states, **normative heartbeat protocol**, runbook; packaged to `/usr/share/doc/snoopy/` |
 | `scripts/` | nfpm post-install (prints how to enable; never enables) / pre-remove (global disable on erase) scripts |
-| `.goreleaser.yaml` | Release build (`dir: server`, builds `snoopy`, `snoopy-attest` and `snoopy-hub`): tar.gz, rpm, deb; changelog disabled |
+| `.goreleaser.yaml` | Release build (`dir: server`, builds `snoopy`, `snoopy-attest`, `snoopy-hub` and `snoopy-camera`): tar.gz, rpm, deb; changelog disabled |
 | `mobile/` | Flutter app; platforms: android, ios, macos. Code in `mobile/lib/{models,screens,services,widgets}` |
 | `assets/`, `mobile/assets/` | Images, stored in Git LFS (CI checkouts use `lfs: true`) |
 | `.github/workflows/` | `server.yml`, `mobile.yml` (CI), `release.yml` (tag-driven release) |
@@ -57,12 +66,13 @@ Server (run from `server/`):
 ```bash
 gofmt -l .                 # must print nothing
 go vet ./...
-go build ./...             # all three binaries
+go build ./...             # all four binaries
 go test -race -count=1 ./...
 golangci-lint run          # v2 config in server/.golangci.yml, whole module
 go run . -version
 go run ./cmd/snoopy-attest -version
 go run ./cmd/snoopy-hub -version
+go run ./cmd/snoopy-camera -version
 ```
 
 Running the server for real needs a GNOME Shell session on the D-Bus session
@@ -226,10 +236,24 @@ CI mirrors these commands; keep them passing locally before pushing.
   shows it, and it must never appear in logs or errors. What gets announced
   is the pure `advertisedServices` (unit-tested); integration tests use the
   real ffmpeg/ffprobe and skip without them (CI installs ffmpeg).
+- **Camera (`snoopy-camera`)**: a system service, so that the camera exists
+  from boot and its password is out of the user's reach. The recorder only
+  offers pictures (`frames.Sender`; without the service it just retries), and
+  must never be held up or stopped by it. Who is shown is decided by logind's
+  active session on `seat0` and the sender's `SO_PEERCRED` uid, never by what
+  a sender says. The picture size, frame rate, H.264 parameters, UUID and
+  profile tokens are fixed for the life of the service: video recorders store
+  them at adoption, so changing how any of them is derived is a breaking
+  change. Requests to reconfigure it get `ter:ConfigModify`. When there is no
+  screen to show it shows a slate saying why, never a stale picture. Test the
+  `director` with fake sessions and the ONVIF services through `httptest`;
+  the test with a real ffmpeg skips without it.
 - **Version**: injected at link time (`-X main.version=...`, plus `commit`
   and `date`); `snoopy -version` prints it and the same value is advertised
   in the mDNS TXT record `ver=`. Clients must treat `ver` as informational
-  and not compare it to a fixed value.
+  and not compare it to a fixed value. A `snoopy-camera` built from a checkout
+  without it says `dev-<revision>[-dirty]` (pure `versionFrom`); ONVIF reports
+  the same value as `FirmwareVersion`, with the fixed model `Snoopy`.
 - **Attestor (`snoopy-attest`)**: the checks are pure functions over
   injectable `procfs.FS`, a logind `SessionSource` and a clock
   (`attest.Checker`); test them with fake `/proc` trees from

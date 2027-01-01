@@ -40,6 +40,7 @@ type Config struct {
 	User          string
 	Password      string
 	Static        []registry.StaticEntry
+	CameraLogins  []CameraLogin
 	ProbeInterval time.Duration
 	StateDir      string
 	ShowVersion   bool
@@ -153,6 +154,9 @@ func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Wr
 	fs.StringVar(&c.Password, "password", "", usage("password", "HTTP Basic password (with -user; prefer the environment variable, command lines are visible to other local users)"))
 	envPassword := env.string("password", "")
 	fs.StringVar(&static, "static", env.string("static", ""), usage("static", "Desktops to list without mDNS: name=host[:port][;rtsp=PORT],..."))
+	// Holds passwords, so it is treated like -password.
+	logins := fs.String("camera-logins", "", usage("camera-logins", "Sign-ins for desktops that run snoopy-camera: name=user:password,... by name or host; * for all others (use the environment variable)"))
+	envLogins := env.string("camera-logins", "")
 	fs.DurationVar(&c.ProbeInterval, "probe-interval", env.duration("probe-interval", 15*time.Second), usage("probe-interval", "Interval between health checks of each desktop"))
 	fs.StringVar(&c.StateDir, "state-dir", env.string("state-dir", DefaultStateDir), usage("state-dir", "Directory for the generated self-signed certificate and the ACME account and certificate"))
 	fs.BoolVar(&c.ShowVersion, "version", false, "Print version information and exit")
@@ -175,6 +179,12 @@ func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Wr
 	var err error
 	if c.Static, err = registry.ParseStatic(static); err != nil {
 		return c, fmt.Errorf("invalid -static: %w", err)
+	}
+	if *logins == "" {
+		*logins = envLogins
+	}
+	if c.CameraLogins, err = parseCameraLogins(*logins); err != nil {
+		return c, fmt.Errorf("invalid -camera-logins: %w", err)
 	}
 	c.ACMEDomains = splitList(acmeDomains)
 	if c.ACMEDirectory != "" && len(c.ACMEDomains) == 0 {

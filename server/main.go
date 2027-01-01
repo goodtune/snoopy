@@ -30,6 +30,8 @@ import (
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/basicfont"
 	"golang.org/x/image/math/fixed"
+
+	"snoopy/internal/camera/frames"
 )
 
 const (
@@ -558,6 +560,8 @@ type options struct {
 	healthCheck    time.Duration
 	stallTimeout   time.Duration
 	rtsp           rtspConfig
+	cameraSocket   string // snoopy-camera's socket, "" to send nothing
+	keepRecordings bool   // also when snoopy-camera has saved them
 }
 
 func run(o options) error {
@@ -609,6 +613,20 @@ func run(o options) error {
 		}
 	}()
 
+	// Recordings that snoopy-camera has saved, if they are not to be kept.
+	var saved savedLog
+	if !o.keepRecordings && o.cameraSocket != "" {
+		c := &cleaner{dir: o.outDir, covers: saved.Covers, logf: log.Printf}
+		c.sweep(time.Now(), false) // what is there already is not ours to delete
+		cleaned := make(chan struct{})
+		go func() { defer close(cleaned); c.Run(ctx, 5*time.Second) }()
+		defer func() {
+			cancel(nil)
+			<-cleaned
+			c.sweep(time.Now(), true)
+		}()
+	}
+
 	// Whether the session is locked, as the recording loop sees it.
 	var locked atomic.Bool
 	// The file it is writing. The live view shows nothing else.
@@ -620,7 +638,7 @@ func run(o options) error {
 		log.Printf("Warning: ffmpeg not found in PATH - web streaming will show static waiting image")
 		log.Printf("Install ffmpeg to enable live screen streaming feature")
 	} else {
-		go startScreenCaptureLoop(ctx, imageCache, broadcaster, hub, o.imageInterval, recording.Path, locked.Load)
+		go startScreenCaptureLoop(ctx, imageCache, broadcaster, hub, o.imageInterval, recording.Path, locked.Load, o.cameraSocket, func() { saved.Mark(time.Now()) })
 	}
 
 	// Optional RTSP broadcast of the same frames. It never stops recording:
@@ -705,12 +723,18 @@ func run(o options) error {
 	return nil
 }
 
-func startScreenCaptureLoop(ctx context.Context, cache *ImageCache, broadcaster *SSEBroadcaster, hub *frameHub, interval time.Duration, recording func() string, locked func() bool) {
+func startScreenCaptureLoop(ctx context.Context, cache *ImageCache, broadcaster *SSEBroadcaster, hub *frameHub, interval time.Duration, recording func() string, locked func() bool, cameraSocket string, onSaved func()) {
 	follower := &frameFollower{
 		ffmpeg: "ffmpeg", every: time.Second, poll: time.Second,
 		logf: log.Printf, current: recording,
 	}
 	go follower.Run(ctx)
+	if cameraSocket != "" {
+		go frames.Sender{
+			Socket: cameraSocket, Latest: follower.Latest,
+			Every: 500 * time.Millisecond, Retry: 5 * time.Second, Logf: log.Printf, OnSaved: onSaved,
+		}.Run(ctx)
+	}
 	monitor := &staleMonitor{
 		after:   staleAfter(interval),
 		frame:   follower.LastFrame,

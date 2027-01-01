@@ -1,0 +1,76 @@
+# snoopy-camera configuration: copy to /etc/snoopy/camera.conf (root-owned,
+# mode 0600: it holds a password), set a user name and password and start
+# the service:
+#   sudo install -m 0600 /usr/share/doc/snoopy/camera.conf.example /etc/snoopy/camera.conf
+#   sudoedit /etc/snoopy/camera.conf
+#   sudo systemctl enable --now snoopy-camera.service
+#
+# systemd reads this file through EnvironmentFile= in snoopy-camera.service.
+# Every setting is also a command-line flag (SNOOPY_CAMERA_ONVIF_PORT is
+# -onvif-port); `snoopy-camera -help` shows the effective defaults. Empty
+# values mean the built-in default. See /usr/share/doc/snoopy/camera.md.
+
+# What the video recorder signs in with. Both are required. Use a different
+# password on every computer.
+#SNOOPY_CAMERA_USER=
+#SNOOPY_CAMERA_PASSWORD=
+
+# The camera's name, also printed on the picture. Empty: the host name.
+#SNOOPY_CAMERA_NAME=
+
+# Bind address, and the ports to open in the firewall for the video recorder.
+#SNOOPY_CAMERA_ADDR=0.0.0.0
+#SNOOPY_CAMERA_ONVIF_PORT=8000
+#SNOOPY_CAMERA_RTSP_PORT=8555
+
+# Let video recorders (ONVIF, UDP 3702) and snoopy-hub (mDNS, through Avahi)
+# find the camera. That only reaches the local network; on another network,
+# give them its address.
+#SNOOPY_CAMERA_DISCOVERY=1
+
+# Picture size (the screen is scaled to fit, keeping its shape) and frames
+# per second. A video recorder reads these when it adopts the camera, so
+# remove the camera there and add it again after changing them.
+#SNOOPY_CAMERA_SIZE=1920x1080
+#SNOOPY_CAMERA_FPS=5
+
+# Motion: the share of the screen, in percent, that has to change between
+# two pictures, and how long motion lasts after the last change.
+#SNOOPY_CAMERA_MOTION_PERCENT=0.1
+#SNOOPY_CAMERA_MOTION_HOLD=30s
+
+# Say "Snoopy isn't recording" when no picture has arrived for this long
+# while someone is using the computer. GNOME writes a still screen to disk in
+# batches, up to half a minute apart or more, so keep this to minutes. A
+# recorder that stops is noticed at once.
+#SNOOPY_CAMERA_STALE_AFTER=3m
+
+# While nobody is using the computer (the screen is locked, or nobody is
+# logged in) the camera shows how the computer is doing. Choose what, in
+# which order: uptime, temperature, cpu, memory, disk, network, users. "none"
+# shows only that nobody is there. It never counts as motion.
+#SNOOPY_CAMERA_IDLE_PANELS=uptime,temperature,cpu,memory,disk,network,users
+# A line of your own above them.
+#SNOOPY_CAMERA_IDLE_TEXT=
+
+# Save the video of the screen, one MP4 file for every login or half hour,
+# where only root can watch or delete it (/var/lib/snoopy-camera/video).
+# Nothing is saved while nobody is using the computer. To delete the user's
+# own recordings once they are saved here, set SNOOPY_KEEP_RECORDINGS=0 in the
+# recorder's settings (/etc/snoopy/snoopy.conf).
+#SNOOPY_CAMERA_VIDEO=1
+#SNOOPY_CAMERA_VIDEO_DIR=/var/lib/snoopy-camera/video
+#SNOOPY_CAMERA_VIDEO_SEGMENT=30m
+# Delete video after this many days (0 never does), and the oldest first when
+# less than this many gigabytes are free on the disk.
+#SNOOPY_CAMERA_VIDEO_DAYS=30
+#SNOOPY_CAMERA_VIDEO_FREE_GB=10
+
+# MAC address to report. A video recorder may know the camera by it, so set
+# it on a computer that changes between wired and wireless. Empty: that of
+# the interface the video recorder connects to.
+#SNOOPY_CAMERA_MAC=
+
+# Where the recorder sends its pictures. If you change it, change
+# SNOOPY_CAMERA_SOCKET in the recorder's settings too: it is the same name.
+#SNOOPY_CAMERA_SOCKET=/run/snoopy-camera/frames.sock

@@ -1,0 +1,75 @@
+[Unit]
+Description=Snoopy camera - present the screen to a video recorder as an ONVIF camera
+Documentation=file:/usr/share/doc/snoopy/camera.md https://github.com/goodtune/snoopy
+# Shows the pictures the recorder (snoopy.service, a user service) takes. It
+# is a system service so that the camera is there from boot, whoever is
+# logged in. Not enabled by the package, and it does not start without a user
+# name and password in /etc/snoopy/camera.conf:
+#   sudo systemctl enable --now snoopy-camera.service
+After=network-online.target systemd-logind.service dbus.service
+Wants=network-online.target
+# Keep trying: a video recorder expects its cameras to come back.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# SNOOPY_CAMERA_* settings (see /usr/share/doc/snoopy/camera.conf.example).
+# systemd reads the file as root, so it can and should be mode 0600.
+EnvironmentFile=/etc/snoopy/camera.conf
+ExecStart=/usr/bin/snoopy-camera
+Restart=on-failure
+RestartSec=10
+# Invalid settings do not get better by trying again.
+RestartPreventExitStatus=2
+
+# --- Identity and state ---
+# A transient, unprivileged user. Any user may ask logind who is on the
+# screen.
+DynamicUser=yes
+# /run/snoopy-camera/frames.sock, which any user's recorder may connect to.
+# The service asks the kernel who is connecting and shows only the pictures
+# of the user on the screen.
+RuntimeDirectory=snoopy-camera
+RuntimeDirectoryMode=0755
+# /var/lib/snoopy-camera holds the saved video (video/) and who used the
+# computer last. Only root and the service can look inside.
+StateDirectory=snoopy-camera
+StateDirectoryMode=0700
+UMask=0077
+
+# --- Privileges ---
+# Only for ports below 1024, if configured.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+
+# The desktop comes first when the processor is busy.
+Nice=5
+
+# --- Sandbox ---
+# Needs: the system D-Bus socket, /etc/machine-id, ffmpeg, TCP and UDP on
+# the LAN, and netlink to list network interfaces. MemoryDenyWriteExecute=
+# is left out because ffmpeg's scaler and codecs may generate code. Do not
+# set PrivateUsers= (users would no longer be told apart) or ProcSubset=pid.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

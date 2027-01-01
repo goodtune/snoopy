@@ -4,8 +4,8 @@ version: 2
 # so the project name cannot be inferred.
 project_name: snoopy
 
-# Builds: the recorder (user service), the attestor (root system service) and
-# the hub (system service, dynamic user). All three are archived and packaged
+# Builds: the recorder (user service), the attestor (root system service), the
+# hub and the camera (system services, dynamic user). All four are archived and packaged
 # together (archives and nfpms list every id).
 builds:
   - id: snoopy
@@ -46,6 +46,16 @@ builds:
     ldflags: *build_ldflags
     targets: *build_targets
 
+  - id: snoopy-camera
+    dir: server
+    main: ./cmd/snoopy-camera
+    binary: snoopy-camera
+    env: *build_env
+    flags: *build_flags
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    ldflags: *build_ldflags
+    targets: *build_targets
+
 # Archive configuration for GitHub releases
 archives:
   - id: default
@@ -53,6 +63,7 @@ archives:
       - snoopy
       - snoopy-attest
       - snoopy-hub
+      - snoopy-camera
     formats:
       - tar.gz
     name_template: >-
@@ -82,6 +93,12 @@ archives:
         strip_parent: true
       - src: docs/hub.md
         strip_parent: true
+      - src: server/snoopy-camera.service
+        strip_parent: true
+      - src: server/camera.conf.example
+        strip_parent: true
+      - src: docs/camera.md
+        strip_parent: true
       - assets/snoopy-500.jpg
 
 # Linux packages (RPM and Debian)
@@ -92,6 +109,7 @@ nfpms:
       - snoopy
       - snoopy-attest
       - snoopy-hub
+      - snoopy-camera
     # e.g. snoopy-0.1.0-1.x86_64.rpm and snoopy_0.1.0_amd64.deb
     file_name_template: "{{ .ConventionalFileName }}"
     vendor: GoodTune
@@ -102,8 +120,10 @@ nfpms:
       Provides automated screencast recording in segments by interfacing with GNOME Shell's
       screencast D-Bus API, with real-time web streaming via HTTP Server-Sent Events (SSE).
       Includes snoopy-attest, an optional root service that attests to a KProxy network
-      proxy that the screen is being recorded, and snoopy-hub, an optional HTTPS web
-      index and viewer for the snoopy desktops on the network (neither enabled by default).
+      proxy that the screen is being recorded, snoopy-hub, an optional HTTPS web
+      index and viewer for the snoopy desktops on the network, and snoopy-camera, which
+      optionally presents the screen to a video recorder as an ONVIF camera (none
+      enabled by default).
     license: MIT
     section: utils
     formats:
@@ -113,7 +133,7 @@ nfpms:
 
     # Package contents
     contents:
-      # Binaries snoopy, snoopy-attest and snoopy-hub (included by default in bindir)
+      # Binaries snoopy, snoopy-attest, snoopy-hub and snoopy-camera (included by default in bindir)
 
       # Systemd user unit for the recorder
       - src: server/snoopy.service
@@ -130,6 +150,12 @@ nfpms:
       # Systemd system unit for the hub (not enabled by the package)
       - src: server/snoopy-hub.service
         dst: /usr/lib/systemd/system/snoopy-hub.service
+        file_info:
+          mode: 0644
+
+      # Systemd system unit for the camera (not enabled by the package)
+      - src: server/snoopy-camera.service
+        dst: /usr/lib/systemd/system/snoopy-camera.service
         file_info:
           mode: 0644
 
@@ -161,6 +187,18 @@ nfpms:
       # Hub admin guide
       - src: docs/hub.md
         dst: /usr/share/doc/snoopy/hub.md
+        file_info:
+          mode: 0644
+
+      # Example camera configuration (copy to /etc/snoopy/camera.conf)
+      - src: server/camera.conf.example
+        dst: /usr/share/doc/snoopy/camera.conf.example
+        file_info:
+          mode: 0644
+
+      # Camera admin guide
+      - src: docs/camera.md
+        dst: /usr/share/doc/snoopy/camera.md
         file_info:
           mode: 0644
 
@@ -246,7 +284,7 @@ release:
     ```bash
     wget https://github.com/goodtune/snoopy/releases/download/{{ .Tag }}/snoopy_{{ .Version }}_Linux_x86_64.tar.gz
     tar -xzf snoopy_{{ .Version }}_Linux_x86_64.tar.gz
-    sudo install -m 755 snoopy snoopy-attest snoopy-hub /usr/bin/
+    sudo install -m 755 snoopy snoopy-attest snoopy-hub snoopy-camera /usr/bin/
     ```
 
     #### Supervised desktops (KProxy attestation)
@@ -258,3 +296,8 @@ release:
     `snoopy-hub` serves an HTTPS index and viewer of every snoopy desktop it
     finds over mDNS (or lists statically), for an always-on host on the LAN.
     It is not enabled automatically; see `/usr/share/doc/snoopy/hub.md`.
+
+    #### snoopy-camera (the screen as a camera in your video recorder)
+    `snoopy-camera` presents the desktop's screen as an ONVIF network camera,
+    for a video recorder such as UniFi Protect. It is not enabled
+    automatically; see `/usr/share/doc/snoopy/camera.md`.

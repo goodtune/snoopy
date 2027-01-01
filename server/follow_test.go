@@ -8,14 +8,18 @@ import (
 	"image/color"
 	"image/jpeg"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"snoopy/internal/camera/frames"
 )
 
 // gnomeLikeWebM writes a VP8 WebM the way GNOME Shell's software screencast
@@ -212,6 +216,28 @@ func TestNoOldRecordingIsShown(t *testing.T) {
 	hub := newFrameHub()
 	sent, unsubscribe := hub.Subscribe()
 	defer unsubscribe()
+	// snoopy-camera, which would save an old picture as new video.
+	socket := filepath.Join(t.TempDir(), "frames.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+	var connected, pictures atomic.Int32
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		connected.Add(1)
+		for {
+			if _, err := frames.Read(conn); err != nil {
+				return
+			}
+			pictures.Add(1)
+		}
+	}()
 	var rec currentRecording
 	a, b, _ := newFakePair()
 	answer := slowShell(t, a, b)
@@ -221,7 +247,7 @@ func TestNoOldRecordingIsShown(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		startScreenCaptureLoop(ctx, cache, newSSEBroadcaster(), hub, 20*time.Millisecond, rec.Path, func() bool { return false })
+		startScreenCaptureLoop(ctx, cache, newSSEBroadcaster(), hub, 20*time.Millisecond, rec.Path, func() bool { return false }, socket, nil)
 	}()
 	defer func() { cancel(); <-done }()
 	stop := runLoop(t, loopConfig{segment: 3 * time.Second, healthCheck: time.Hour, onRecording: rec.Set}, a, b)
@@ -237,9 +263,14 @@ func TestNoOldRecordingIsShown(t *testing.T) {
 	default:
 	}
 
+	if c, n := connected.Load(), pictures.Load(); c != 1 || n != 0 {
+		t.Errorf("snoopy-camera: %d connections, %d pictures before the first recording", c, n)
+	}
+
 	write("a.webm", time.Now())
 	answer(nil)
 	waitUntil(t, "a picture", func() bool { return cache.getLatest() != "waiting.jpg" })
+	waitUntil(t, "a picture for snoopy-camera", func() bool { return pictures.Load() > 0 })
 	waitFor(t, 10*time.Second, "the next segment's request", func() bool { return attempts(b) == 1 })
 	write("b.webm", time.Now())
 	answer(nil)

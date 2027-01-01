@@ -17,12 +17,14 @@ case "$1" in
         systemctl disable --now snoopy-attest.service >/dev/null 2>&1 || true
         # The hub system service, if the administrator enabled it.
         systemctl disable --now snoopy-hub.service >/dev/null 2>&1 || true
+        # The camera system service, if the administrator enabled it.
+        systemctl disable --now snoopy-camera.service >/dev/null 2>&1 || true
         echo "Snoopy service has been disabled for all users."
         echo "If the service is running, stop it (and drop a per-user enable) with:"
         echo "  systemctl --user disable --now snoopy.service"
         ;;
     *)
-        # Upgrade: keep the services enabled (and snoopy-attest/snoopy-hub running).
+        # Upgrade: keep the services enabled (and the system services running).
         ;;
 esac
 exit 0
