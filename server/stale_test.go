@@ -23,7 +23,7 @@ type staleRig struct {
 func newStaleRig() *staleRig {
 	r := &staleRig{now: time.Unix(1_000_000, 0), path: "a.mp4", size: 1}
 	r.m = &staleMonitor{
-		after:   time.Minute,
+		after:   staleAfter,
 		frame:   func() (uint64, time.Time) { return r.seq, r.at },
 		current: func() string { return r.path },
 		stat:    func(string) (os.FileInfo, error) { return fakeInfo{size: r.size}, nil },
@@ -126,16 +126,6 @@ func TestStaleMonitorQuietCases(t *testing.T) {
 		r.pass(time.Hour, false, true)
 		r.expect(t)
 	})
-}
-
-func TestStaleAfter(t *testing.T) {
-	for in, want := range map[time.Duration]time.Duration{
-		time.Second: time.Minute, 5 * time.Second: time.Minute, time.Minute: 5 * time.Minute,
-	} {
-		if got := staleAfter(in); got != want {
-			t.Errorf("staleAfter(%s) = %s, want %s", in, got, want)
-		}
-	}
 }
 
 func TestRecordLoopReportsLock(t *testing.T) {

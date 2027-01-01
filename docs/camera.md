@@ -4,7 +4,9 @@
 a network camera. The recorder finds an ONVIF device with one H.264 stream
 and motion events, so it can show the screen next to the real cameras, record
 it, and mark when someone was using the computer. It is made for UniFi
-Protect, which accepts third-party cameras only over ONVIF.
+Protect, which accepts third-party cameras only over ONVIF. It is also how
+[snoopy-hub](hub.md) and players such as [VLC](#watch-in-vlc) get the screen:
+Snoopy's recorder has no network port of its own.
 
 > [!WARNING]
 > Whoever can sign in to this camera, or to the video recorder, can watch the
@@ -21,7 +23,11 @@ it one picture a second over a local socket. On a still screen the picture can
 be about half a minute behind, because GNOME writes the recording in batches.
 
 The camera asks the kernel which user is sending and systemd-logind whose
-session is on the screen, and shows only that user's pictures. Otherwise the
+session is on the screen, and shows only that user's pictures. Several people
+can be logged in, each with their own recorder: all of them record, and the
+camera shows the one whose session is on the screen, or *Locked* if that
+session is locked. After switching users it waits for a new picture from the
+other recorder. Otherwise the
 picture says why there is nothing to see:
 
 | Picture | Meaning |
@@ -107,9 +113,27 @@ sudo firewall-cmd --reload
 ## Show it in snoopy-hub
 
 [snoopy-hub](hub.md) reads the same picture, dashboard included, from port
-8000. It finds the camera over mDNS and signs in with what you put in
-`SNOOPY_HUB_CAMERA_LOGINS`. The recorder's own web page, which has no
-password, can then stay on the desktop itself (`SNOOPY_ADDR=127.0.0.1`).
+8000. It finds the camera over mDNS (with Avahi running on the computer) and
+signs in with what you put in `SNOOPY_HUB_CAMERA_LOGINS`.
+
+What the hub reads, with HTTP Digest sign-in (this may change before 1.0):
+
+| Endpoint | Description |
+| --- | --- |
+| `GET /sse/image` | Server-Sent Events; each event's `data` is the path of the newest picture, `/images/<number>.jpg`, every 2 seconds |
+| `GET /images/<number>.jpg` | That picture, for about 10 seconds |
+| `GET /images/waiting.jpg` | The newest picture |
+
+The mDNS record (`_snoopy._tcp`) has the TXT records `ver=<version>`,
+`proto=http`, `path=/`, `sse=/sse/image`, `camera=1`, `auth=digest` and
+`rtsp=<port>`.
+
+## Watch in VLC
+
+Open `rtsp://HOST:8555/` (**Media → Open Network Stream**) and enter the user
+name and password from `camera.conf` when VLC asks. Any path works. The video
+is H.264 over TCP, and the viewer's address needs access to 8555/tcp. The
+stream is not in VLC's list of local network services; snoopy-hub links to it.
 
 ## Adopt it in UniFi Protect
 
@@ -120,7 +144,7 @@ password, can then stay on the desktop itself (`SNOOPY_ADDR=127.0.0.1`).
 3. Sign in with the user name and password from `camera.conf`.
 
 The model is *Camera* on every computer, and the firmware version is
-snoopy-camera's: the release, such as `0.6.0`, or `dev-` and the git revision
+snoopy-camera's: the release, such as `0.7.0`, or `dev-` and the git revision
 for a build from a checkout. `SNOOPY_CAMERA_NAME` is the camera's name, not its
 model.
 

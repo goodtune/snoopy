@@ -5,9 +5,11 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,11 +36,11 @@ func TestResolveConfigManagedWins(t *testing.T) {
 		"SNOOPY_SEGMENT": "10m",
 		// ~/.config/snoopy/snoopy.conf overrides: must be ignored.
 		"SNOOPY_OUT":          "/home/kid/tmp",
-		"SNOOPY_ADDR":         "0.0.0.0",
+		"SNOOPY_TEMPLATE":     "mine-%d.webm",
 		"SNOOPY_PAUSE":        "",               // empty counts as unset
 		"SNOOPY_HEALTH_CHECK": "not-a-duration", // ignored, so not an error
 	}
-	res, err := resolveConfig(mf, lookupMap(env), []string{"-segment", "1h", "-port=1"}, &bytes.Buffer{})
+	res, err := resolveConfig(mf, lookupMap(env), []string{"-segment", "1h"}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,10 +51,10 @@ func TestResolveConfigManagedWins(t *testing.T) {
 	if o.outDir != "/srv/snoopy" || o.segment != 10*time.Minute || o.stallTimeout != 2*time.Minute {
 		t.Errorf("file values not applied: %+v", o)
 	}
-	if o.addr != "127.0.0.1" || o.port != 8900 || o.healthCheck != 15*time.Second || o.pause != time.Second {
+	if o.healthCheck != 15*time.Second || o.pause != time.Second {
 		t.Errorf("built-in defaults not applied: %+v", o)
 	}
-	want := []string{"-port", "-segment", "SNOOPY_ADDR", "SNOOPY_HEALTH_CHECK", "SNOOPY_OUT"}
+	want := []string{"-segment", "SNOOPY_HEALTH_CHECK", "SNOOPY_OUT", "SNOOPY_TEMPLATE"}
 	if !reflect.DeepEqual(res.ignored, want) {
 		t.Errorf("ignored = %v, want %v", res.ignored, want)
 	}
@@ -88,16 +90,16 @@ func TestResolveConfigManagedNotTrusted(t *testing.T) {
 }
 
 func TestResolveConfigUnmanaged(t *testing.T) {
-	env := map[string]string{"SNOOPY_OUT": "/home/me/rec", "SNOOPY_SEGMENT": "5m", "SNOOPY_PORT": "9000"}
+	env := map[string]string{"SNOOPY_OUT": "/home/me/rec", "SNOOPY_SEGMENT": "5m", "SNOOPY_PAUSE": "3s"}
 	for name, mf := range map[string]managedFile{
 		"no file":      {path: "/etc/snoopy/snoopy.conf"},
 		"managed off":  rootFile(map[string]string{"SNOOPY_MANAGED": "0", "SNOOPY_OUT": "/srv"}),
 		"managed no":   rootFile(map[string]string{"SNOOPY_MANAGED": "no"}),
-		"key absent":   rootFile(map[string]string{"SNOOPY_ADDR": "0.0.0.0"}),
+		"key absent":   rootFile(map[string]string{"SNOOPY_OUT": "/srv"}),
 		"empty switch": rootFile(map[string]string{"SNOOPY_MANAGED": ""}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			res, err := resolveConfig(mf, lookupMap(env), []string{"-port", "9100"}, &bytes.Buffer{})
+			res, err := resolveConfig(mf, lookupMap(env), []string{"-pause", "4s"}, &bytes.Buffer{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -105,7 +107,7 @@ func TestResolveConfigUnmanaged(t *testing.T) {
 				t.Errorf("res = %+v, want plain unmanaged", res)
 			}
 			o := res.opts
-			if o.outDir != "/home/me/rec" || o.segment != 5*time.Minute || o.port != 9100 || o.stallTimeout != 5*time.Minute {
+			if o.outDir != "/home/me/rec" || o.segment != 5*time.Minute || o.pause != 4*time.Second || o.stallTimeout != 5*time.Minute {
 				t.Errorf("flag > env > default not honoured: %+v", o)
 			}
 		})
@@ -249,4 +251,141 @@ func TestCameraSocket(t *testing.T) {
 			t.Errorf("%q: %q, %v; want %q", in, res.opts.cameraSocket, err, want)
 		}
 	}
+}
+
+func TestEnvDefaultsBool(t *testing.T) {
+	vars := map[string]string{
+		"SNOOPY_A": "1", "SNOOPY_B": "TRUE", "SNOOPY_C": " yes ",
+		"SNOOPY_D": "0", "SNOOPY_E": "false", "SNOOPY_F": "No",
+		"SNOOPY_G": "", "SNOOPY_H": "maybe",
+	}
+	env := newEnvDefaults(lookupMap(vars))
+	for name, want := range map[string]bool{"a": true, "b": true, "c": true, "d": false, "e": false, "f": false} {
+		if got := env.bool(name, !want); got != want {
+			t.Errorf("bool(%q) = %v, want %v", name, got, want)
+		}
+	}
+	if !env.bool("g", true) || env.bool("g", false) {
+		t.Error("empty value must fall back to the default")
+	}
+	if !env.bool("unset", true) {
+		t.Error("unset value must fall back to the default")
+	}
+	if err := env.err(); err != nil {
+		t.Fatalf("err() = %v, want nil", err)
+	}
+	if env.bool("h", true) != true {
+		t.Error("invalid value must fall back to the default")
+	}
+	if err := env.err(); err == nil || !strings.Contains(err.Error(), `SNOOPY_H="maybe"`) {
+		t.Errorf("err() = %v, want it to name SNOOPY_H", err)
+	}
+}
+
+// before070 is every setting that 0.7.0 removed, with values from real
+// configurations and some that were never valid.
+var before070 = map[string]string{
+	"SNOOPY_ADDR":             "0.0.0.0",
+	"SNOOPY_PORT":             "no-port",
+	"SNOOPY_IMAGE_INTERVAL":   "often",
+	"SNOOPY_IMAGE_CACHE_SIZE": "100",
+	"SNOOPY_RTSP":             "1",
+	"SNOOPY_RTSP_ADDR":        "0.0.0.0",
+	"SNOOPY_RTSP_PORT":        "8554",
+	"SNOOPY_RTSP_CODEC":       "h265",
+	"SNOOPY_RTSP_USER":        "viewer-name", // without a password this was an error
+	"SNOOPY_RTSP_PASSWORD":    "s3cret",
+	"SNOOPY_RTSP_MAX_HEIGHT":  "-1",
+}
+
+// An upgraded desktop must go on recording with the configuration it has.
+func TestRemovedSettingsAreIgnoredWithOneWarning(t *testing.T) {
+	if len(before070) != len(removedFlags) {
+		t.Fatalf("%d removed settings tested, want %d", len(before070), len(removedFlags))
+	}
+	with := func(more map[string]string) map[string]string {
+		m := maps.Clone(before070)
+		maps.Copy(m, more)
+		return m
+	}
+	var flags []string
+	for _, name := range removedFlags {
+		if name == "rtsp" {
+			flags = append(flags, "-rtsp") // took no value
+			continue
+		}
+		flags = append(flags, "-"+name, before070[envName(name)])
+	}
+	flags = append(flags, "-out", "/flag") // still understood after them
+	managed := with(map[string]string{"SNOOPY_MANAGED": "1", "SNOOPY_OUT": "/srv"})
+	for name, tt := range map[string]struct {
+		mf      managedFile
+		env     map[string]string
+		args    []string
+		out     string
+		names   []string // other than the variables
+		ignored []string
+	}{
+		"environment":              {env: with(map[string]string{"SNOOPY_OUT": "/env"}), out: "/env"},
+		"managed, as from systemd": {mf: rootFile(managed), env: managed, out: "/srv"},
+		"managed, file alone":      {mf: rootFile(managed), out: "/srv"},
+		"managed, user's own":      {mf: rootFile(map[string]string{"SNOOPY_MANAGED": "1"}), env: before070},
+		"flags too":                {env: before070, args: flags, out: "/flag", names: removedFlags},
+		"managed, flags too":       {mf: rootFile(managed), args: flags, out: "/srv", names: removedFlags, ignored: []string{"-out"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			res, err := resolveConfig(tt.mf, lookupMap(tt.env), tt.args, &out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.opts.outDir != tt.out || res.managed != (tt.mf.values != nil) {
+				t.Errorf("outDir = %q, managed = %v", res.opts.outDir, res.managed)
+			}
+			if !slices.Equal(res.ignored, tt.ignored) {
+				t.Errorf("ignored = %v, want %v", res.ignored, tt.ignored)
+			}
+			if len(res.warnings) != 1 || !strings.Contains(res.warnings[0], "snoopy-camera") {
+				t.Fatalf("warnings = %q, want one that names snoopy-camera", res.warnings)
+			}
+			list := strings.Split(strings.TrimPrefix(strings.SplitN(res.warnings[0], ". ", 2)[0], "ignored settings that snoopy no longer has: "), ", ")
+			var want []string
+			for k := range before070 {
+				want = append(want, k)
+			}
+			for _, f := range tt.names {
+				want = append(want, "-"+f)
+			}
+			slices.Sort(list)
+			slices.Sort(want)
+			if !slices.Equal(list, want) {
+				t.Errorf("warning names %v, want %v", list, want)
+			}
+			for _, secret := range []string{"s3cret", "viewer-name"} {
+				if strings.Contains(res.warnings[0]+out.String(), secret) {
+					t.Errorf("%q is shown", secret)
+				}
+			}
+		})
+	}
+	t.Run("help", func(t *testing.T) {
+		var out bytes.Buffer
+		if _, err := resolveConfig(managedFile{}, lookupMap(before070), []string{"-help"}, &out); !errors.Is(err, flag.ErrHelp) {
+			t.Fatal(err)
+		}
+		for _, not := range []string{"rtsp", "-addr", "-port", "-image", "s3cret"} {
+			if strings.Contains(out.String(), not) {
+				t.Errorf("help shows %q:\n%s", not, out.String())
+			}
+		}
+		if !strings.Contains(out.String(), "-segment") || !strings.Contains(out.String(), "(default 30m0s)") {
+			t.Errorf("help lacks what is left:\n%s", out.String())
+		}
+	})
+	t.Run("empty", func(t *testing.T) {
+		res, err := resolveConfig(managedFile{}, lookupMap(map[string]string{"SNOOPY_ADDR": "", "SNOOPY_RTSP_PASSWORD": " "}), nil, io.Discard)
+		if err != nil || len(res.warnings) != 0 {
+			t.Errorf("warnings = %v, %v", res.warnings, err)
+		}
+	})
 }

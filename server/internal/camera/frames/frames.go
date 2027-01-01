@@ -63,7 +63,7 @@ func Read(r io.Reader) ([]byte, error) {
 
 // Sender sends the recorder's newest picture to snoopy-camera whenever it
 // is running. It never affects recording: without the service it only tries
-// to connect every Retry.
+// to connect every Retry, and says so once until the service is back.
 type Sender struct {
 	Socket string
 	// Latest returns the newest picture and a number that changes with it.
@@ -77,16 +77,22 @@ type Sender struct {
 
 // Run sends until ctx is done.
 func (s Sender) Run(ctx context.Context) {
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	reported := false // that the service is away
 	for {
-		conn, err := net.DialTimeout("unix", s.Socket, 5*time.Second)
+		conn, err := dialer.DialContext(ctx, "unix", s.Socket)
 		if err == nil {
+			reported = false
 			s.Logf("Sending pictures to snoopy-camera")
+			stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 			go s.answers(conn)
 			err = s.send(ctx, conn)
+			stop()
 			_ = conn.Close()
-			if ctx.Err() == nil {
-				s.Logf("snoopy-camera connection closed: %v", err)
-			}
+		}
+		if ctx.Err() == nil && !reported {
+			reported = true
+			s.Logf("No connection to snoopy-camera, so nobody sees the live picture; recording goes on, and pictures are sent once the service is there: %v", err)
 		}
 		select {
 		case <-ctx.Done():

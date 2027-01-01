@@ -116,14 +116,14 @@ nfpms:
     homepage: https://github.com/goodtune/snoopy
     maintainer: Gary Reynolds <gary@touch.asn.au>
     description: |
-      Snoopy - Continuous screen recording and web-based streaming for GNOME-based Linux systems.
+      Snoopy - Continuous screen recording for GNOME-based Linux systems.
       Provides automated screencast recording in segments by interfacing with GNOME Shell's
-      screencast D-Bus API, with real-time web streaming via HTTP Server-Sent Events (SSE).
-      Includes snoopy-attest, an optional root service that attests to a KProxy network
-      proxy that the screen is being recorded, snoopy-hub, an optional HTTPS web
-      index and viewer for the snoopy desktops on the network, and snoopy-camera, which
-      optionally presents the screen to a video recorder as an ONVIF camera (none
-      enabled by default).
+      screencast D-Bus API, separately for every logged-in user.
+      Includes snoopy-camera, an optional system service that shows the screen on the
+      network, after a sign-in, as an ONVIF camera with an RTSP stream; snoopy-hub, an
+      optional HTTPS web index and viewer for the desktops that run snoopy-camera; and
+      snoopy-attest, an optional root service that attests to a KProxy network proxy
+      that the screen is being recorded (none enabled by default).
     license: MIT
     section: utils
     formats:
@@ -231,7 +231,7 @@ nfpms:
 
     # RPM-specific
     rpm:
-      summary: Continuous screen recording with web streaming for GNOME
+      summary: Continuous screen recording for GNOME
       compression: lzma
 
 # Checksum configuration
@@ -261,7 +261,7 @@ release:
   header: |
     ## Snoopy {{ .Version }}
 
-    Continuous screen recording and web-based streaming for GNOME-based Linux systems.
+    Continuous screen recording for GNOME-based Linux systems.
 
     ### Installation
 
@@ -293,11 +293,16 @@ release:
     automatically; see `/usr/share/doc/snoopy/attestation.md`.
 
     #### snoopy-hub (web index of the screens on the network)
-    `snoopy-hub` serves an HTTPS index and viewer of every snoopy desktop it
-    finds over mDNS (or lists statically), for an always-on host on the LAN.
-    It is not enabled automatically; see `/usr/share/doc/snoopy/hub.md`.
+    `snoopy-hub` serves an HTTPS index and viewer of every desktop that runs
+    `snoopy-camera`, found over mDNS or listed statically, for an always-on
+    host on the LAN. It is not enabled automatically; see
+    `/usr/share/doc/snoopy/hub.md`.
 
-    #### snoopy-camera (the screen as a camera in your video recorder)
-    `snoopy-camera` presents the desktop's screen as an ONVIF network camera,
-    for a video recorder such as UniFi Protect. It is not enabled
-    automatically; see `/usr/share/doc/snoopy/camera.md`.
+    #### snoopy-camera (watch the screen)
+    `snoopy-camera` is what shows a desktop's screen on the network: as an
+    ONVIF network camera for a video recorder such as UniFi Protect, over
+    RTSP for players such as VLC, and to snoopy-hub. It requires a sign-in
+    and is not enabled automatically; see `/usr/share/doc/snoopy/camera.md`.
+
+    Upgrading from 0.6 or earlier: the recorder no longer has a web page or
+    RTSP stream of its own; see "Upgrading to 0.7.0" in the README.

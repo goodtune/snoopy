@@ -71,7 +71,7 @@ func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Wr
 	var size, idle string
 	fs.StringVar(&c.Addr, "addr", "0.0.0.0", usage("addr", "Bind address for ONVIF and RTSP"))
 	fs.IntVar(&c.ONVIFPort, "onvif-port", 8000, usage("onvif-port", "ONVIF port (HTTP)"))
-	fs.IntVar(&c.RTSPPort, "rtsp-port", 8555, usage("rtsp-port", "RTSP port (TCP); the recorder's own stream uses 8554"))
+	fs.IntVar(&c.RTSPPort, "rtsp-port", 8555, usage("rtsp-port", "RTSP port (TCP)"))
 	fs.StringVar(&c.User, "user", "", usage("user", "User name the video recorder signs in with (required)"))
 	password := fs.String("password", "", usage("password", "Password the video recorder signs in with (required; use the environment variable, command lines are visible to other local users)"))
 	fs.StringVar(&c.Name, "name", "", usage("name", "Camera name, also printed on the picture (empty: the host name)"))

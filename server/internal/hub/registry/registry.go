@@ -64,7 +64,7 @@ func (s Service) DialAddr() string {
 }
 
 // URL is the http URL of path, which starts with a slash, at DialAddr. url.URL
-// escapes the % before a zone as RFC 6874 asks (http://[fe80::1%25eth0]:8900/).
+// escapes the % before a zone as RFC 6874 asks (http://[fe80::1%25eth0]:8000/).
 func (s Service) URL(path string) string {
 	return (&url.URL{Scheme: "http", Host: s.DialAddr(), Path: path}).String()
 }

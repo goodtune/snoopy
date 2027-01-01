@@ -13,8 +13,9 @@ import (
 	"unicode"
 )
 
-// DefaultPort is snoopy's HTTP port, used when a static entry names none.
-const DefaultPort = 8900
+// DefaultPort is snoopy-camera's HTTP port, used when a static entry names
+// none.
+const DefaultPort = 8000
 
 const maxSlug = 40
 
@@ -89,8 +90,8 @@ type StaticEntry struct {
 }
 
 // ParseStatic parses SNOOPY_HUB_STATIC: a comma-separated list of
-// name=host[:port][;rtsp=PORT]. The port defaults to 8900; an IPv6 address
-// needs brackets ([fd00::5]:8900). Names must be unique, 1-63 characters
+// name=host[:port][;rtsp=PORT]. The port defaults to 8000; an IPv6 address
+// needs brackets ([fd00::5]:8000). Names must be unique, 1-63 characters
 // without control characters, ",", "=" or ";".
 func ParseStatic(s string) ([]StaticEntry, error) {
 	var out []StaticEntry

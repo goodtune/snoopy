@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -285,6 +286,93 @@ func TestDirectorShowsOnlyTheUserOnTheScreen(t *testing.T) {
 	now = now.Add(settle)
 	if got := step(); got != msgNoPicture {
 		t.Errorf("a recorder that never came: %q", got)
+	}
+}
+
+// Two people are logged in, each with a recorder that stays connected while
+// the other uses the computer. Only the one on the screen is shown.
+func TestTwoRecorders(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "frames.sock")
+	l, err := listenFrames(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := newSource(t.Logf)
+	var uid atomic.Uint32 // of the next to connect
+	src.peerUID = func(*net.UnixConn) (uint32, error) { return uid.Load(), nil }
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = src.serve(ctx, l) }()
+
+	// Alice's screen is grey, Bob's white.
+	type desktop struct {
+		shot []byte
+		seq  atomic.Uint64
+	}
+	desks := map[uint32]*desktop{
+		1000: {shot: screenshot(t, 640, 360, image.Rectangle{})},
+		1001: {shot: screenshot(t, 640, 360, image.Rect(0, 0, 640, 360))},
+	}
+	wait := func(what string, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); !ok(); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("timed out waiting for " + what)
+			}
+		}
+	}
+	// record has uid's recorder send another picture.
+	record := func(uid uint32) {
+		t.Helper()
+		before, _ := src.newest(uid)
+		desks[uid].seq.Add(1)
+		wait("a picture", func() bool { p, _ := src.newest(uid); return p.seq > before.seq })
+	}
+	for _, u := range []uint32{1000, 1001} {
+		uid.Store(u)
+		d := desks[u]
+		go frames.Sender{
+			Socket: path, Every: time.Millisecond, Retry: 10 * time.Millisecond, Logf: t.Logf,
+			Latest: func() ([]byte, uint64) { return d.shot, d.seq.Load() },
+		}.Run(ctx)
+		record(u)
+	}
+
+	who := &fakeSessions{}
+	dir := newDirector(testConfig(t), src, who, func(bool) {}, t.Logf)
+	alice := &logind.Session{UID: 1000, Class: "user"}
+	bob := &logind.Session{UID: 1001, Class: "user"}
+	lockedBob := &logind.Session{UID: 1001, Class: "user", LockedHint: true}
+	const grey, white = 90, 255
+	for _, tt := range []struct {
+		name  string
+		s     *logind.Session
+		sends uint32 // whose recorder has a new picture
+		want  string
+		y     int
+	}{
+		{"alice on the screen, bob's session locked", alice, 1000, "", grey},
+		{"bob's recorder sends all the same", alice, 1001, "", grey},
+		{"switched to bob's lock screen", lockedBob, 1000, msgLocked, 0},
+		{"bob has unlocked, his last picture is old", bob, 1000, msgWaiting, 0},
+		{"bob records again", bob, 1001, "", white},
+		{"alice's recorder sends all the same", bob, 1000, "", white},
+		{"back to alice, her last picture is old", alice, 1001, msgWaiting, 0},
+		{"alice", alice, 1000, "", grey},
+	} {
+		who.set(tt.s, nil)
+		if tt.want == "" {
+			dir.step(time.Now()) // sees who is on the screen before the picture is taken
+		}
+		record(tt.sends)
+		dir.step(time.Now())
+		y := dir.picture().Y[180*dir.picture().YStride+320]
+		if dir.msg != tt.want || tt.want == "" && !near(y, tt.y) {
+			t.Errorf("%s: shows %q, brightness %d; want %q, %d", tt.name, dir.msg, y, tt.want, tt.y)
+		}
+		if s := *dir.subject.Load(); s.screen != (tt.want == "") || s.uid != tt.s.UID {
+			t.Errorf("%s: video is saved for %+v", tt.name, s)
+		}
 	}
 }
 

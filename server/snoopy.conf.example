@@ -16,16 +16,14 @@
 # stop snoopy with exit status 2.
 # SNOOPY_MANAGED=1
 
-# WARNING: Snoopy has no authentication. 0.0.0.0 serves live screenshots to
-# anyone who can reach the port and advertises the server over mDNS. Only do
-# this on a trusted LAN (it is required for the mobile app to find the server).
-# SNOOPY_ADDR=0.0.0.0
+# Snoopy itself opens no network ports. SNOOPY_ADDR, SNOOPY_PORT,
+# SNOOPY_IMAGE_INTERVAL, SNOOPY_IMAGE_CACHE_SIZE and SNOOPY_RTSP* from before
+# 0.7.0 are ignored with a warning: remove them. To watch the screen, set up
+# snoopy-camera (below).
 
-# HTTP bind address (loopback: not reachable from other machines, no mDNS).
-#SNOOPY_ADDR=127.0.0.1
-#SNOOPY_PORT=8900
-
-# Recording. An empty SNOOPY_OUT means ~/.cache/snoopy/video.
+# Recording. An empty SNOOPY_OUT means ~/.cache/snoopy/video, which is the
+# right choice in /etc/snoopy/snoopy.conf when several people use the computer:
+# each user's recorder needs a directory that user can write to.
 #SNOOPY_OUT=
 #SNOOPY_SEGMENT=30m
 #SNOOPY_PAUSE=1s
@@ -36,37 +34,11 @@
 # A static screen grows the file slowly, so keep this to minutes.
 #SNOOPY_STALL_TIMEOUT=5m
 
-# Live frames for the web page and mobile app.
-#SNOOPY_IMAGE_INTERVAL=5s
-#SNOOPY_IMAGE_CACHE_SIZE=100
-
-# RTSP stream of the screen (off by default), for VLC and other players.
-# WARNING: this broadcasts the screen to the local network. Without
-# SNOOPY_RTSP_USER/SNOOPY_RTSP_PASSWORD anyone who can reach the port can
-# watch; set both to require (digest) authentication. The stream shows the
-# same frames as the web page: one new picture every SNOOPY_IMAGE_INTERVAL,
-# repeated at 1 frame/s. Needs ffmpeg; if ffmpeg is slow to answer or the
-# port is taken, snoopy keeps retrying in the background. It is advertised over mDNS as
-# _rtsp._tcp (VLC: View > Playlist > Local Network) unless bound to
-# loopback. RTSP over TCP only: open 8554/tcp in the firewall. To enable it
-# on one supervised desktop, add SNOOPY_RTSP=1 to its /etc/snoopy/snoopy.conf.
-#SNOOPY_RTSP=0
-# Independent of SNOOPY_ADDR (whose default stays 127.0.0.1).
-#SNOOPY_RTSP_ADDR=0.0.0.0
-#SNOOPY_RTSP_PORT=8554
-# auto: MPEG-4 Part 2 (ffmpeg's mpeg4 encoder, in every ffmpeg build
-# including Fedora's ffmpeg-free), else H.264 (libx264, libopenh264 or
-# h264_vaapi). mpeg4 or h264 force one and fail if ffmpeg lacks it.
-#SNOOPY_RTSP_CODEC=auto
-# Both or neither. Keep this file unreadable by others if you set them.
-#SNOOPY_RTSP_USER=
-#SNOOPY_RTSP_PASSWORD=
-# Frames taller than this are scaled down (aspect kept); 0 keeps the source.
-#SNOOPY_RTSP_MAX_HEIGHT=1080
-
 # snoopy-camera (a separate system service, see camera.md) shows the screen
-# to a video recorder as an ONVIF camera. While it is running it gets the
-# pictures over this local socket; "none" sends it nothing.
+# to viewers, snoopy-hub and video recorders, after a sign-in. While it is
+# running it gets the pictures over this local socket (needs ffmpeg). "none"
+# sends it nothing: the recording is then not decoded at all, which saves
+# processor time on computers without snoopy-camera.
 #SNOOPY_CAMERA_SOCKET=/run/snoopy-camera/frames.sock
 # snoopy-camera also saves the video where the user cannot delete it, at one
 # new picture a second. With 0, each recording above is deleted once all of it

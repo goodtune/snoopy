@@ -1,5 +1,5 @@
 [Unit]
-Description=Snoopy - Continuous screen recording with web streaming
+Description=Snoopy - Continuous screen recording
 Documentation=https://github.com/goodtune/snoopy
 # Only run inside a graphical (GNOME) session, and stop with it. Binding to
 # default.target would also start it on SSH/TTY logins where GNOME Shell is
@@ -19,8 +19,8 @@ After=graphical-session.target
 ConditionGroup=!gdm
 # No start limit: once it is hit, systemd refuses every further start and
 # nothing is recorded until someone starts the unit by hand. snoopy only exits
-# with a failure when it cannot run at all (the session bus is gone, the port
-# is taken), and RestartSec= keeps the retries slow.
+# with a failure when it cannot run at all (the session bus is gone), and
+# RestartSec= keeps the retries slow.
 StartLimitIntervalSec=0
 
 [Service]
@@ -31,9 +31,9 @@ Type=simple
 # by root and not group- or world-writable, snoopy reads that file itself and
 # ignores the environment (including the per-user file) and any flags. Both
 # lines stay so unmanaged desktops can still use the per-user file.
-# Snoopy binds 127.0.0.1 by default. To expose it on the LAN (and advertise it
-# over mDNS for the mobile app), as your user (unmanaged only):
-#   mkdir -p ~/.config/snoopy && echo 'SNOOPY_ADDR=0.0.0.0' >> ~/.config/snoopy/snoopy.conf && systemctl --user restart snoopy.service
+# Every logged-in user has a recorder of their own. It listens on no port: the
+# live picture goes over a local socket to snoopy-camera.service, which is the
+# one that shows it on the network (see /usr/share/doc/snoopy/camera.md).
 EnvironmentFile=-/etc/snoopy/snoopy.conf
 EnvironmentFile=-%h/.config/snoopy/snoopy.conf
 ExecStart=/usr/bin/snoopy

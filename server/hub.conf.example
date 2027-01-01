@@ -52,12 +52,12 @@
 #SNOOPY_HUB_PASSWORD=change-me
 
 # Desktops to list without mDNS (other subnets, VPNs): comma-separated
-# name=host[:port][;rtsp=PORT]. The port defaults to 8900; rtsp= adds an RTSP
-# link to rtsp://host:PORT/. For snoopy-camera give its port, 8000.
-#SNOOPY_HUB_STATIC=alice=alice-pc.example.net:8900;rtsp=8554,bob=10.0.5.12
+# name=host[:port][;rtsp=PORT]. The port defaults to 8000, snoopy-camera's;
+# rtsp= adds an RTSP link to rtsp://host:PORT/ (snoopy-camera's is 8555).
+#SNOOPY_HUB_STATIC=alice=alice-pc.example.net:8000;rtsp=8555,bob=10.0.5.12
 
-# Sign-ins for desktops that run snoopy-camera (see camera.md): it asks for
-# the user name and password in the desktop's camera.conf. Comma-separated
+# Sign-ins for the desktops. snoopy-camera (see camera.md) asks for the user
+# name and password in the desktop's camera.conf. Comma-separated
 # name=user:password; name is the desktop's name in the hub or its host name,
 # and * is for all others. A password here must not contain a comma. Keep this
 # file mode 0600.

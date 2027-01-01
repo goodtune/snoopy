@@ -123,9 +123,8 @@ func (f *FrameChecker) decode(ctx context.Context, bin, segment string) (int, in
 	defer func() { _ = file.Close() }()
 	ctx, cancel := context.WithTimeout(ctx, frameTimeout)
 	defer cancel()
-	// The same seek-from-end approach as the recorder's live frames (an
-	// in-progress segment has no index), but decoded to an 8-bit greyscale
-	// PGM on stdout instead of a JPEG file.
+	// Seek from the end, as an in-progress segment has no index, and decode
+	// one frame to an 8-bit greyscale PGM on stdout.
 	cmd := exec.CommandContext(ctx, bin, //nolint:gosec // binary from root-owned configuration
 		"-nostdin", "-hide_banner", "-loglevel", "error",
 		"-sseof", "-3", "-i", "fd:3",

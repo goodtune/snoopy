@@ -185,7 +185,7 @@ func TestFollowerFollowsWhatIsAnnounced(t *testing.T) {
 // TestNoOldRecordingIsShown is the regression test for the picture of an
 // earlier login being shown, and saved by others, as live: recordings that
 // snoopy did not start are never opened, however new they look. It runs the
-// whole path from the record loop to the image cache and the frame hub.
+// whole path from the record loop to snoopy-camera's socket.
 func TestNoOldRecordingIsShown(t *testing.T) {
 	requireMedia(t)
 	logs := captureLog(t)
@@ -209,13 +209,6 @@ func TestNoOldRecordingIsShown(t *testing.T) {
 	// Written later than anything that follows, as after a clock change.
 	write("old.webm", time.Now().Add(time.Hour))
 
-	cache, err := newImageCache(t.TempDir(), 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hub := newFrameHub()
-	sent, unsubscribe := hub.Subscribe()
-	defer unsubscribe()
 	// snoopy-camera, which would save an old picture as new video.
 	socket := filepath.Join(t.TempDir(), "frames.sock")
 	ln, err := net.Listen("unix", socket)
@@ -247,29 +240,19 @@ func TestNoOldRecordingIsShown(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		startScreenCaptureLoop(ctx, cache, newSSEBroadcaster(), hub, 20*time.Millisecond, rec.Path, func() bool { return false }, socket, nil)
+		feedCamera(ctx, "ffmpeg", socket, rec.Path, func() bool { return false }, nil)
 	}()
 	defer func() { cancel(); <-done }()
 	stop := runLoop(t, loopConfig{segment: 3 * time.Second, healthCheck: time.Hour, onRecording: rec.Set}, a, b)
 
 	waitFor(t, time.Second, "the request to record", func() bool { return attempts(a) == 1 })
 	time.Sleep(1500 * time.Millisecond) // more than one poll
-	if got := cache.getLatest(); got != "waiting.jpg" {
-		t.Errorf("image %s before the first recording", got)
-	}
-	select {
-	case <-sent:
-		t.Error("a frame was sent before the first recording")
-	default:
-	}
-
 	if c, n := connected.Load(), pictures.Load(); c != 1 || n != 0 {
 		t.Errorf("snoopy-camera: %d connections, %d pictures before the first recording", c, n)
 	}
 
 	write("a.webm", time.Now())
 	answer(nil)
-	waitUntil(t, "a picture", func() bool { return cache.getLatest() != "waiting.jpg" })
 	waitUntil(t, "a picture for snoopy-camera", func() bool { return pictures.Load() > 0 })
 	waitFor(t, 10*time.Second, "the next segment's request", func() bool { return attempts(b) == 1 })
 	write("b.webm", time.Now())

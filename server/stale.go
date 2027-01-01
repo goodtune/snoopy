@@ -7,22 +7,16 @@ import (
 )
 
 const (
-	// minStaleAfter is the least time without a new frame that counts as a
-	// stale picture (more with a long -image-interval).
-	minStaleAfter = time.Minute
+	// staleAfter is how long the live picture may go without a new frame,
+	// while the recording grows, before it is reported as stale.
+	staleAfter = time.Minute
 	// staleCheckEvery is how often the picture's age is checked.
 	staleCheckEvery = 5 * time.Second
 )
 
-// staleAfter returns how long the live picture may go without a new frame,
-// while the recording grows, before it is reported as stale.
-func staleAfter(imageInterval time.Duration) time.Duration {
-	return max(minStaleAfter, 5*imageInterval)
-}
-
 // staleMonitor warns when the recording grows but no frame of it reaches the
-// live view. Nothing else shows that: the RTSP encoder repeats the last
-// frame, so its viewers see a healthy stream of an old screen.
+// live view. In the recorder's log nothing else shows that, and snoopy-camera,
+// which keeps showing the last picture for a while, cannot tell why.
 //
 // The clock for a warning starts when the file is first seen growing after
 // the last frame, not at the last frame: muxers buffer, so on a static screen
@@ -102,7 +96,7 @@ func (m *staleMonitor) check(now time.Time) {
 		return
 	}
 	m.stale = true
-	m.logf("WARNING: live view is stale: no new frame for %s although the recording is growing (web page, image API and RTSP show an old picture)",
+	m.logf("WARNING: live view is stale: no new frame for %s although the recording is growing (snoopy-camera gets no new picture)",
 		now.Sub(m.since()).Round(time.Second))
 }
 

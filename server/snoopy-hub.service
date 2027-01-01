@@ -37,7 +37,7 @@ NoNewPrivileges=yes
 
 # --- Sandbox ---
 # Needs: the system D-Bus socket (/run/dbus, readable under
-# ProtectSystem=strict), outbound TCP to the desktops on the LAN (8900/tcp),
+# ProtectSystem=strict), outbound TCP to the desktops on the LAN (8000/tcp),
 # netlink to list its own addresses for the certificate. Do not set
 # PrivateNetwork= or PrivateUsers= (the latter would make
 # CAP_NET_BIND_SERVICE useless).
