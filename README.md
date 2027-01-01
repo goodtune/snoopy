@@ -175,7 +175,10 @@ recording while it is being written, and starts again if GNOME deletes the
 file and creates it anew under the same name. Recordings from before the
 server started, for example from the last login, are never shown: until the
 first new one the web page, the image API and the RTSP stream have the waiting
-image.
+image. If a part of an MP4 recording stops the decoder three times at the same
+frame, the server logs a warning and goes on from the newest keyframe. WebM
+recordings from GNOME have only one keyframe, so there the picture may have to
+wait for the next segment.
 
 ### Exit status and restarts
 

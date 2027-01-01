@@ -53,6 +53,9 @@ type frameFollower struct {
 	// reader waits at the end of the file for more data.
 	poll time.Duration
 	logf func(string, ...any)
+	// backoff is the first wait before a failed decoder is started again; it
+	// doubles up to a minute. Zero means 5 s.
+	backoff time.Duration
 	// current returns the recording in progress, or the last one, and "" if
 	// this process has not started any (currentRecording.Path).
 	current func() string
@@ -149,33 +152,103 @@ func (c *currentRecording) Path() string {
 // errReplaced ends a decoder whose file is no longer the one at its path.
 var errReplaced = errors.New("recording file replaced")
 
+// maxSameFailure is how many decoders may stop at the same frame before the
+// rest of the recording is no longer expected to decode from there.
+const maxSameFailure = 3
+
 // followFile decodes path until ctx is done. It restarts ffmpeg from the
 // start of the file: at once if the file was replaced, with backoff if
-// decoding fails.
+// decoding fails. Frames that were shown already are not shown again.
+//
+// If decoding keeps failing at the same frame it says so once. From then on it
+// continues from the newest keyframe, which MP4 has every few seconds to
+// minutes. GNOME's WebM has none after its first frame, so there it can only
+// keep trying until the next recording.
 func (f *frameFollower) followFile(ctx context.Context, path string) {
-	const firstBackoff = 5 * time.Second
+	first := f.backoff
+	if first <= 0 {
+		first = 5 * time.Second
+	}
 	f.logf("Following %s for the live view", filepath.Base(path))
-	backoff := firstBackoff
+	var (
+		backoff = first
+		shown   int // frames decoded from the start of this file so far
+		same    int // decoders that stopped without getting any further
+		resume  *mp4Resume
+	)
 	for {
-		err := f.decode(ctx, path)
+		n, err := f.decode(ctx, path, shown, resume)
 		if ctx.Err() != nil {
 			return
 		}
+		if errors.Is(err, errReplaced) {
+			f.logf("%s was replaced, following the new file for the live view", filepath.Base(path))
+			backoff, shown, same, resume = first, 0, 0, nil
+			continue
+		}
 		wait := backoff
 		switch {
-		case errors.Is(err, errReplaced):
-			f.logf("%s was replaced, following the new file for the live view", filepath.Base(path))
-			backoff = firstBackoff
-			continue
 		case errors.Is(err, fs.ErrNotExist):
 			wait = f.poll // deleted, perhaps about to be created again
-		default:
-			f.logf("Live view decoder for %s stopped, restarting in %s: %v", filepath.Base(path), backoff, err)
+		case resume != nil:
+			resume = &mp4Resume{past: max(resume.past, resume.start)}
 			backoff = min(backoff*2, time.Minute)
+		default:
+			if n > shown {
+				shown, same = n, 0
+			}
+			same++
+			backoff = min(backoff*2, time.Minute)
+			switch {
+			case same < maxSameFailure:
+				f.logf("Live view decoder for %s stopped, restarting in %s: %v", filepath.Base(path), wait, err)
+			case same == maxSameFailure && isMP4(path):
+				f.logf("WARNING: live view decoder for %s keeps stopping after %d frames, continuing from the newest keyframe: %v", filepath.Base(path), shown, err)
+				shown = 0 // counted from another start from now on
+				resume, wait, backoff = &mp4Resume{}, f.poll, first
+			case same == maxSameFailure:
+				f.logf("WARNING: live view decoder for %s keeps stopping after %d frames, the picture may stay as it is until the next recording: %v", filepath.Base(path), shown, err)
+			}
 		}
 		if waitPoll(ctx, wait) != nil {
 			return
 		}
+	}
+}
+
+func isMP4(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	typ, _, err := readMP4Header(f, 0, mp4BoxHdr)
+	return err == nil && typ == "ftyp"
+}
+
+// decoderArgs are ffmpeg's arguments to turn a recording on its input into
+// JPEGs on its output, at most one per every of recording.
+func decoderArgs(every time.Duration) []string {
+	return []string{
+		"-hide_banner", "-loglevel", "error",
+		// One thread for the decoder and for the encoder: frame threading
+		// holds back the newest frames until more arrive, which on a static
+		// screen (one frame a second) would delay the picture by seconds.
+		"-threads", "1",
+		"-i", "pipe:0",
+		"-an", "-vf", fmt.Sprintf("select='isnan(prev_selected_t)+gte(t-prev_selected_t,%g)'", every.Seconds()),
+		"-fps_mode", "passthrough",
+		// Without this the encoder counts time in frames at the rate that
+		// ffmpeg guesses from the first ones. On a screen that is still when
+		// the recording starts the guess is too low (0.84 for frames 1.0015 s
+		// apart, the first after 1.19 s), two frames get the same time, and
+		// ffmpeg ends with "Invalid pts (4) <= last (4)", in every version
+		// tried from 6.1 to 9.0. In milliseconds, frames that select keeps
+		// apart cannot collide. The keyword "demux" would do as well, but
+		// numbers have been accepted for longer.
+		"-enc_time_base", "1:1000",
+		"-c:v", "mjpeg", "-q:v", "2", "-threads", "1",
+		"-f", "image2pipe", "pipe:1",
 	}
 }
 
@@ -206,16 +279,18 @@ func (o *openedFile) replaced() bool {
 }
 
 // decode runs one ffmpeg over path, fed by tailRecording, and stores each
-// JPEG it writes. It returns errReplaced if the file at path changes identity.
-func (f *frameFollower) decode(parent context.Context, path string) error {
+// JPEG it writes, except the first shown ones. It returns how many there were,
+// and errReplaced if the file at path changes identity. See tailRecording for
+// resume.
+func (f *frameFollower) decode(parent context.Context, path string, shown int, resume *mp4Resume) (frames int, err error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return err
+		return frames, err
 	}
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
-		return err
+		return frames, err
 	}
 	opened := &openedFile{path: path, info: info, size: info.Size()}
 
@@ -224,30 +299,19 @@ func (f *frameFollower) decode(parent context.Context, path string) error {
 	// Runs before file.Close: both helpers use the open file.
 	defer func() { cancel(nil); helpers.Wait() }()
 
-	select_ := fmt.Sprintf("select='isnan(prev_selected_t)+gte(t-prev_selected_t,%g)'", f.every.Seconds())
-	cmd := exec.CommandContext(ctx, f.ffmpeg, //nolint:gosec // ffmpeg from PATH, arguments fixed
-		"-hide_banner", "-loglevel", "error",
-		// One thread for the decoder and for the encoder: frame threading
-		// holds back the newest frames until more arrive, which on a static
-		// screen (one frame a second) would delay the picture by seconds.
-		"-threads", "1",
-		"-i", "pipe:0",
-		"-an", "-vf", select_, "-fps_mode", "passthrough",
-		"-c:v", "mjpeg", "-q:v", "2", "-threads", "1",
-		"-f", "image2pipe", "pipe:1",
-	)
+	cmd := exec.CommandContext(ctx, f.ffmpeg, decoderArgs(f.every)...) //nolint:gosec // ffmpeg from PATH, arguments fixed
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return err
+		return frames, err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return err
+		return frames, err
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &limitedBuffer{b: &stderr, n: 4096}
 	if err := cmd.Start(); err != nil {
-		return err
+		return frames, err
 	}
 
 	helpers.Go(func() {
@@ -260,36 +324,40 @@ func (f *frameFollower) decode(parent context.Context, path string) error {
 	})
 	fed := make(chan error, 1)
 	helpers.Go(func() {
-		fed <- tailRecording(ctx, stdin, file, f.poll)
+		fed <- tailRecording(ctx, stdin, file, f.poll, resume)
 		_ = stdin.Close()
 	})
-	readErr := readJPEGs(stdout, maxFrameBytes, f.set)
+	readErr := readJPEGs(stdout, maxFrameBytes, func(jpeg []byte) {
+		if frames++; frames > shown {
+			f.set(jpeg)
+		}
+	})
 	if readErr != nil {
 		cancel(readErr) // ffmpeg would block on the unread output
 	}
 	waitErr := cmd.Wait()
 	if parent.Err() != nil {
-		return parent.Err()
+		return frames, parent.Err()
 	}
 	if cause := context.Cause(ctx); cause != nil {
-		return cause
+		return frames, cause
 	}
 	if opened.replaced() { // noticed by ffmpeg or the feeder first
-		return errReplaced
+		return frames, errReplaced
 	}
 	cancel(nil)
 	// ffmpeg going away breaks the pipe or, if the feeder was waiting for
 	// data, cancels it; anything else is a problem with the recording.
 	if err := <-fed; err != nil && !errors.Is(err, syscall.EPIPE) && !errors.Is(err, os.ErrClosed) && !errors.Is(err, context.Canceled) {
-		return fmt.Errorf("read recording: %w", err)
+		return frames, fmt.Errorf("read recording: %w", err)
 	}
 	if waitErr != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return fmt.Errorf("%w: %s", waitErr, msg)
+			return frames, fmt.Errorf("%w: %s", waitErr, msg)
 		}
-		return waitErr
+		return frames, waitErr
 	}
-	return errors.New("ffmpeg exited")
+	return frames, errors.New("ffmpeg exited")
 }
 
 // tailFile copies r to w and keeps copying what is appended to r, checking

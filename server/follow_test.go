@@ -57,9 +57,7 @@ func selectedFrames(t *testing.T, path string) [][]byte {
 	defer func() { _ = in.Close() }()
 	var frames [][]byte
 	// Same command as decode, over the finished file.
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-threads", "1", "-i", "pipe:0",
-		"-an", "-vf", "select='isnan(prev_selected_t)+gte(t-prev_selected_t,1)'", "-fps_mode", "passthrough",
-		"-c:v", "mjpeg", "-q:v", "2", "-threads", "1", "-f", "image2pipe", "pipe:1")
+	cmd := exec.CommandContext(ctx, "ffmpeg", decoderArgs(time.Second)...)
 	cmd.Stdin = in
 	out, err := cmd.Output()
 	if err != nil {

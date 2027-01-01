@@ -73,7 +73,7 @@ func tailTo(t *testing.T, path string) (*lockedBuffer, <-chan error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	stopped := make(chan struct{})
-	go func() { defer close(stopped); done <- tailRecording(ctx, out, f, 5*time.Millisecond) }()
+	go func() { defer close(stopped); done <- tailRecording(ctx, out, f, 5*time.Millisecond, nil) }()
 	t.Cleanup(func() { cancel(); <-stopped; _ = f.Close() })
 	return out, done
 }
@@ -177,7 +177,7 @@ func TestMoveMP4Index(t *testing.T) {
 	// range starts at 100. The moof moves to 100 and the data up by its size.
 	idx := moofBox(-1, 120-200)
 	n := len(idx)
-	ahead, err := moveMP4Index(idx, 200, 100)
+	ahead, err := moveMP4Index(idx, 200, 100, 0)
 	if err != nil || ahead {
 		t.Fatalf("ahead=%v err=%v", ahead, err)
 	}
@@ -190,7 +190,7 @@ func TestMoveMP4Index(t *testing.T) {
 	}
 	idx = co(150, 5000)
 	n = len(idx)
-	if ahead, err = moveMP4Index(idx, 200, 100); err != nil || !ahead {
+	if ahead, err = moveMP4Index(idx, 200, 100, 0); err != nil || !ahead {
 		t.Fatalf("ahead=%v err=%v", ahead, err)
 	}
 	if want := co(150+n, 5000); !bytes.Equal(idx, want) {
@@ -202,12 +202,12 @@ func TestMoveMP4Index(t *testing.T) {
 			for _, v := range []byte{0, 1, 0x7F, 0xFF} {
 				bad := bytes.Clone(whole)
 				bad[i] = v
-				_, _ = moveMP4Index(bad, 200, 100)
-				_, _ = moveMP4Index(bad[:i], 200, 100)
+				_, _ = moveMP4Index(bad, 200, 100, 0)
+				_, _ = moveMP4Index(bad[:i], 200, 100, 0)
 			}
 		}
 	}
-	if _, err := moveMP4Index(mp4Box("moof", be32(999), []byte("traf")), 200, 100); err == nil {
+	if _, err := moveMP4Index(mp4Box("moof", be32(999), []byte("traf")), 200, 100, 0); err == nil {
 		t.Fatal("box larger than its parent accepted")
 	}
 }
@@ -262,9 +262,7 @@ func mp4Codec(t *testing.T) []string {
 type fragment struct{ data, index []byte }
 
 // gnomeLikeMP4 returns seconds of 1 frame/s video as the pieces GNOME
-// Shell's pipeline writes (see mp4tail.go): the file header, then fragments
-// whose index follows their data. It is made from ffmpeg's fragmented MP4,
-// which has the same boxes with the index first.
+// Shell's pipeline writes (see mp4tail.go).
 func gnomeLikeMP4(t *testing.T, source string, seconds int) (head []byte, frags []fragment) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "source.mp4")
@@ -273,6 +271,17 @@ func gnomeLikeMP4(t *testing.T, source string, seconds int) (head []byte, frags 
 	// No empty_moov: the first moov describes the first fragment, as in GNOME's.
 	args = append(args, "-g", "30", "-bf", "0", "-pix_fmt", "yuv420p", "-movflags", "frag_every_frame", path)
 	ff(t, args...)
+	head, frags = gnomeLayout(t, path)
+	if len(frags) < seconds/2 {
+		t.Fatalf("test recording has %d fragments for %d frames", len(frags), seconds)
+	}
+	return head, frags
+}
+
+// gnomeLayout rearranges ffmpeg's fragmented MP4, which has each index before
+// its data, into the file header and fragments whose index follows the data.
+func gnomeLayout(t *testing.T, path string) (head []byte, frags []fragment) {
+	t.Helper()
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -305,9 +314,6 @@ func gnomeLikeMP4(t *testing.T, source string, seconds int) (head []byte, frags 
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if len(frags) < seconds/2 {
-		t.Fatalf("test recording has %d fragments for %d frames", len(frags), seconds)
 	}
 	return head, frags
 }
@@ -392,7 +398,17 @@ func (f *frameFollower) frames() int { _, seq := f.Latest(); return int(seq) }
 // it stops promptly and leaves no process behind.
 func follow(t *testing.T, path string, logf func(string, ...any)) *frameFollower {
 	t.Helper()
-	f := &frameFollower{ffmpeg: "ffmpeg", every: time.Second, poll: 20 * time.Millisecond, logf: logf, current: func() string { return path }}
+	f := newFollower(path, logf)
+	runFollower(t, f)
+	return f
+}
+
+func newFollower(path string, logf func(string, ...any)) *frameFollower {
+	return &frameFollower{ffmpeg: "ffmpeg", every: time.Second, poll: 20 * time.Millisecond, logf: logf, current: func() string { return path }}
+}
+
+func runFollower(t *testing.T, f *frameFollower) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); f.Run(ctx) }()
@@ -407,7 +423,6 @@ func follow(t *testing.T, path string, logf func(string, ...any)) *frameFollower
 			t.Errorf("%d decoder processes left", n)
 		}
 	})
-	return f
 }
 
 // decoders counts this process's ffmpeg children that read from a pipe.

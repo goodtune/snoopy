@@ -200,7 +200,11 @@ CI mirrors these commands; keep them passing locally before pushing.
   ffmpeg cannot follow that, neither through a pipe (it needs to seek back)
   nor from the path with `-follow 1` (it takes size 0 as "to the end"), so
   `tailMP4` passes on complete boxes only and moves each index first; the
-  layout and sources are described in `mp4tail.go`. Tests build that layout
+  layout and sources are described in `mp4tail.go`. Keep ffmpeg's arguments
+  (`decoderArgs`) valid from 6.1 to 9.x; `-enc_time_base` must stay numeric and
+  finer than the frame distance, or ffmpeg's guessed frame rate makes
+  timestamps collide. `findMP4Keyframe` lets a decoder that keeps failing at
+  one frame resume later in the file (MP4 only). Tests build that layout
   from ffmpeg's output, and use the real muxer where GStreamer is installed.
 - **Stale picture** (`server/stale.go`): `staleMonitor` logs once per spell
   and once on recovery; clock, stat, frame and lock state are injected. The
