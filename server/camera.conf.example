@@ -75,14 +75,18 @@
 # SNOOPY_CAMERA_SOCKET in the recorder's settings too: it is the same name.
 #SNOOPY_CAMERA_SOCKET=/run/snoopy-camera/frames.sock
 
-# Work out on this computer what is on the screen (gaming, terminal,
-# web_browsing, software_development, office_productivity, video_playback,
-# messaging, desktop or unknown) and count it in the metrics below. Off by
-# default. It needs a model (341 MB to download, 159 MB on the disk, 250 MB of
-# memory). Get it first, then restart the service:
-#   sudo snoopy-camera fetch-model
+# Activity classification: roughly what the screen is being used for (gaming,
+# terminal, web_browsing...), counted in the metrics below. Results are never
+# logged.
+#   off     the default
+#   local   a model on this computer; nothing is sent. Get it first (341 MB to
+#           download, 159 MB on the disk, 250 MB of memory), then restart:
+#             sudo snoopy-camera fetch-model
+#   remote  PICTURES OF THE WHOLE SCREEN ARE SENT to the address below, as often
+#           as every five seconds, and every one costs money. The local model,
+#           if there is one, answers when that fails.
 # See "Activity classification" in /usr/share/doc/snoopy/camera.md.
-#SNOOPY_CAMERA_ACTIVITY=0
+#SNOOPY_CAMERA_ACTIVITY=off
 # How often to look (at least 1s).
 #SNOOPY_CAMERA_ACTIVITY_INTERVAL=5s
 # The model's directory, and the library that runs it.
@@ -93,6 +97,24 @@
 # Empty: what suits the model, which is 0.7 and 0.6 for the one above.
 #SNOOPY_CAMERA_ACTIVITY_THRESHOLD=
 #SNOOPY_CAMERA_ACTIVITY_MARGIN=
+#
+# For SNOOPY_CAMERA_ACTIVITY=remote. The key for the Anthropic Messages API, or
+# the one that your own gateway gave this computer. It is a secret: keep this
+# file root-owned and mode 0600.
+#SNOOPY_CAMERA_ACTIVITY_REMOTE_KEY=
+# Or a gateway's bearer token. Set only one of them.
+#SNOOPY_CAMERA_ACTIVITY_REMOTE_AUTH_TOKEN=
+# Who gets the pictures: the base URL, without /v1. Use https.
+#SNOOPY_CAMERA_ACTIVITY_REMOTE_URL=https://api.anthropic.com
+#SNOOPY_CAMERA_ACTIVITY_REMOTE_MODEL=claude-haiku-5-5
+# The screen is scaled down to fit into this. Smaller is cheaper, for example
+# 640x360 or 320x180.
+#SNOOPY_CAMERA_ACTIVITY_REMOTE_SIZE=1280x720
+# How long to wait for an answer (1s to 2m).
+#SNOOPY_CAMERA_ACTIVITY_REMOTE_TIMEOUT=10s
+# How confident the model has to say it is, from 0 to 1. Empty: do not ask.
+#SNOOPY_CAMERA_ACTIVITY_REMOTE_CONFIDENCE=
+# Try them: sudo snoopy-camera activity-test --remote screenshot.png
 
 # Telemetry (optional; see /usr/share/doc/snoopy/telemetry.md): metrics, logs
 # and traces for an OpenTelemetry collector, for example Grafana Alloy on this

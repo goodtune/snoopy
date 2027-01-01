@@ -52,7 +52,8 @@ Nice=5
 # is left out because ffmpeg's scaler and codecs may generate code. Activity
 # classification, if on, reads /usr/lib/snoopy and /var/lib/snoopy, which
 # ProtectSystem=strict leaves readable but not writable; a model under /home
-# cannot be seen. Do not
+# cannot be seen. With SNOOPY_CAMERA_ACTIVITY=remote it also makes HTTPS
+# connections to the configured address; nothing here limits where to. Do not
 # set PrivateUsers= (users would no longer be told apart) or ProcSubset=pid.
 ProtectSystem=strict
 ProtectHome=yes

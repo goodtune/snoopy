@@ -364,7 +364,7 @@ func run(ctx context.Context, cfg Config, o Options, who sessions) error {
 	if st != nil {
 		wg.Go(func() { st.run(ctx) })
 	}
-	if cfg.Activity {
+	if cfg.Activity != ActivityOff {
 		wg.Go(func() { classify(ctx, cfg, dir.screen.Load, in) })
 	}
 	if cfg.Discovery {

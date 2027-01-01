@@ -48,10 +48,10 @@ func TestParseConfig(t *testing.T) {
 	if c.Width != 1280 || c.Height != 720 || c.FPS != 3 || c.Discovery || c.Name != "Desk" || c.Password != "hunter2" || c.ONVIFPort != 8000 {
 		t.Errorf("config: %+v", c)
 	}
-	if !c.Activity || c.ActivityInterval != 10*time.Second || c.ActivityLimits.Threshold != nil || c.ActivityLimits.Margin == nil || *c.ActivityLimits.Margin != 0 {
+	if c.Activity != ActivityLocal || c.ActivityInterval != 10*time.Second || c.ActivityLimits.Threshold != nil || c.ActivityLimits.Margin == nil || *c.ActivityLimits.Margin != 0 {
 		t.Errorf("activity: %+v", c)
 	}
-	if c, err := ParseConfig(envOf(signIn), nil, io.Discard); err != nil || c.Activity || c.ActivityInterval != 5*time.Second || c.ActivityLimits != (activity.Overrides{}) || c.ActivityModel != "/var/lib/snoopy/activity" {
+	if c, err := ParseConfig(envOf(signIn), nil, io.Discard); err != nil || c.Activity != ActivityOff || c.ActivityInterval != 5*time.Second || c.ActivityLimits != (activity.Overrides{}) || c.ActivityModel != "/var/lib/snoopy/activity" {
 		t.Errorf("activity by default: %+v, %v", c, err)
 	}
 	for _, args := range [][]string{
@@ -64,6 +64,8 @@ func TestParseConfig(t *testing.T) {
 		{"-motion-percent", "NaN"},
 		{"-stale-after", "1s"},
 		{"-activity-interval", "999ms"},
+		{"-activity=maybe"},
+		{"-activity", "remote"}, // it needs an equals sign
 		{"-activity-threshold", "1.1"},
 		{"-activity-threshold", "NaN"},
 		{"-activity-margin", "-0.1"},
@@ -487,7 +489,7 @@ func TestCamera(t *testing.T) {
 	cfg.Socket = filepath.Join(dir, "frames.sock")
 	cfg.VideoDir = filepath.Join(dir, "video")
 	cfg.stateDir = dir
-	cfg.Activity, cfg.ActivityModel = true, dir // there is no model: nothing else may suffer
+	cfg.Activity, cfg.ActivityModel = ActivityLocal, dir // there is no model: nothing else may suffer
 	cfg.machineID = filepath.Join(dir, "machine-id")
 	if err := os.WriteFile(cfg.machineID, []byte("0123456789abcdef0123456789abcdef"), 0o600); err != nil {
 		t.Fatal(err)

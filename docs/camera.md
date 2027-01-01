@@ -79,9 +79,19 @@ recordings from before it started.
 ## Activity classification
 
 The camera can work out roughly what the screen is being used for, and count
-it in its [metrics](telemetry.md#camera). This is **off by default**, and
-everything happens on the computer itself: no picture, and no description of
-one, is sent anywhere or written to the log.
+it in its [metrics](telemetry.md#camera). There are three levels. Which one is
+right is for you to decide; the camera never goes to the next one by itself:
+
+| `SNOOPY_CAMERA_ACTIVITY` | Who looks at the screen | Pictures leave the computer |
+| --- | --- | --- |
+| `off` (the default) | Nobody | No |
+| `local` | A [small model](#the-model) on this computer | No |
+| `remote` | A large model [somewhere else](#use-a-remote-model), and the local one if that fails | **Yes: the whole screen** |
+
+Start with `local` if a trend is all you need. `remote` uses a model that
+can also read what is on the screen, but it costs money, and whoever runs it gets to see everything that the person at the computer sees.
+No picture, and no description of one, is ever written to the log. `1`, `true`
+and `yes` mean `local`, and `0`, `false` and `no` mean `off`, as in version 0.7.0.
 
 | Activity | The screen shows |
 | --- | --- |
@@ -95,15 +105,16 @@ one, is sent anywhere or written to the log.
 | `desktop` | No application in use: the wallpaper, or a file manager |
 | `unknown` | Something else, or nothing that the model is sure about |
 
-Every five seconds the camera compares the picture that it shows with
+Every five seconds the camera looks at the picture that it shows. The local
+model compares it with
 descriptions of these activities, using an image model of the CLIP family. If
 none fits well, or two fit about equally well, the answer is `unknown`. While
 the screen is locked or there is no picture, nothing is classified. If the
 screen has not changed (apart from something as small as the clock), the last
-answer is counted again without running the model, so the counter's share of an
+answer is counted again without asking a model, so the counter's share of an
 activity is its share of the time.
 
-Expect mistakes. Nobody trained the model on screens: it knows what its authors
+Expect mistakes. Nobody trained the local model on screens: it knows what its authors
 found on the web. It sees only the middle of a wide screen, reduced to 224
 pixels square, so it recognises the look of an application, not what it
 says. It confuses a chat, a mail program and a web page that look alike, and a
@@ -118,7 +129,7 @@ proof of what someone did.
    sudo snoopy-camera fetch-model
    ```
 
-2. Set `SNOOPY_CAMERA_ACTIVITY=1` in `/etc/snoopy/camera.conf`, and a
+2. Set `SNOOPY_CAMERA_ACTIVITY=local` in `/etc/snoopy/camera.conf`, and a
    [collector](telemetry.md#turn-it-on) for the metrics.
 3. `sudo systemctl restart snoopy-camera.service`. The log says
    `classifying the screen every 5s with ...`, or why it does not
@@ -130,6 +141,126 @@ warning that names the command to run, and the camera works as usual.
 After an upgrade that changes the descriptions of the activities, the model has
 to be prepared again. The camera then says so and classifies nothing, rather
 than something wrong, until you run `fetch-model` again and restart it.
+
+### Use a remote model
+
+> **This sends pictures of the whole screen to another computer**: messages,
+> documents, web pages, bank accounts, whatever is open, up to once every five
+> seconds while someone is using the computer. Whoever runs that computer can
+> see them, and what happens to them then is up to their terms. Use it only if
+> the people whose screen it is know and you may decide that for them.
+
+The camera asks a model through the
+[Anthropic Messages API](https://platform.claude.com/docs/en/api/messages), by
+default Claude Haiku 5.5. In `/etc/snoopy/camera.conf`:
+
+```bash
+SNOOPY_CAMERA_ACTIVITY=remote
+SNOOPY_CAMERA_ACTIVITY_REMOTE_KEY=the-key
+```
+
+The file holds a secret, so nobody but root may read it. systemd reads it for
+the service:
+
+```bash
+sudo chown root:root /etc/snoopy/camera.conf
+sudo chmod 0600 /etc/snoopy/camera.conf
+```
+
+There is no flag for the key, because other users can see command lines. It is
+never logged. Without one, the log has a warning, no picture is sent, and the
+local model is used.
+
+[Get the local model](#the-model) too. It takes over when the remote one fails.
+Without it the screen counts as `unknown` then, and the log says once, at the
+start, that there is nothing to fall back to. Then try it and restart the camera:
+
+```console
+$ sudo snoopy-camera activity-test --remote screenshot.png
+claude-haiku-5-5 at api.anthropic.com, pictures of at most 1280x720
+screenshot.png: web_browsing (912ms, sent as 1280x720, 1789 input and 13 output tokens)
+```
+
+(The figures are an example.) It uses the settings in `/etc/snoopy/camera.conf`
+(`--config` names another file); those in the environment take precedence. If
+something is wrong, it shows what the server said, which the service's log does
+not. While the camera runs, its log names the host that gets the pictures:
+`classifying the screen every 5s with the remote model ...`.
+
+| Setting | |
+| --- | --- |
+| `SNOOPY_CAMERA_ACTIVITY_REMOTE_KEY` | API key |
+| `SNOOPY_CAMERA_ACTIVITY_REMOTE_AUTH_TOKEN` | A bearer token instead, if that is what a gateway calls it. Set only one of the two. Both are sent as `Authorization: Bearer ...`, as Anthropic's library does; a gateway that reads only `x-api-key` does not work |
+| `SNOOPY_CAMERA_ACTIVITY_REMOTE_URL` | Base URL, without `/v1` |
+| `SNOOPY_CAMERA_ACTIVITY_REMOTE_MODEL` | The model. It has to accept pictures, structured outputs, effort `low` and thinking turned off: Claude Haiku 5.5 does, larger current models do not |
+| `SNOOPY_CAMERA_ACTIVITY_REMOTE_SIZE` | The whole screen is scaled down to fit into this, and never up |
+| `SNOOPY_CAMERA_ACTIVITY_REMOTE_TIMEOUT` | How long to wait. Samples that are due meanwhile are skipped |
+| `SNOOPY_CAMERA_ACTIVITY_REMOTE_CONFIDENCE` | If set, the model has to say how confident it is, and below this (0-1) the screen counts as `unknown`. Otherwise its own `unknown` is trusted |
+
+#### With your own gateway
+
+The URL can be that of any server that speaks the Anthropic Messages API, such
+as an inference gateway on your network. The key is then the one that the
+gateway gave this computer, and the real one stays there:
+
+```bash
+SNOOPY_CAMERA_ACTIVITY_REMOTE_URL=https://gateway.example.com
+SNOOPY_CAMERA_ACTIVITY_REMOTE_KEY=key-for-this-computer
+```
+
+Use HTTPS. With `http://`, others on the network can see the pictures and the
+key, and the log warns about it. If the gateway's certificate comes from your
+own authority, add that to the system's trusted ones. The camera does not follow
+redirects, and uses `HTTPS_PROXY` and `NO_PROXY` if they are in `camera.conf`.
+
+#### What is sent
+
+One request for each sample: the picture as a JPEG, the list of activities and
+what each means, and a fixed question. Nothing in it names the computer or the
+user, but the picture can. Anthropic's library adds its own version, the
+operating system and the processor type. With [telemetry](telemetry.md) on,
+there is also a random `traceparent`, so that a gateway can continue the trace.
+
+Nothing is sent while the screen is locked, while nobody is logged in, while
+there is no picture, or while the screen has not changed: then the last answer
+counts again.
+
+#### When it fails
+
+There is one attempt for each picture. If there is no answer in time, or an
+error, a refusal or anything but one of the activities, the local model answers
+instead. After three failures in a row the remote model is left alone for a
+minute, then tried once, then left alone for two minutes, and so on up to 15.
+The log has one line when that begins and one when it works again. Single
+failures are only in the [metrics](telemetry.md#camera)
+(`snoopy.camera.activity.remote.requests`).
+
+#### What it costs
+
+Claude Haiku 5.5 costs 0.10 US dollars for a million input tokens and 0.50 for
+a million output tokens
+([prices](https://platform.claude.com/docs/en/about-claude/pricing), December
+2026). A picture counts as one token for each 28 by 28 pixels, rounded up:
+
+> cost per hour = requests per hour × (input tokens × 0.10 + output tokens × 0.50) / 1,000,000
+
+There are at most 720 requests an hour at the default interval, if the screen
+changes all the time. Estimates, with about 600 tokens for the text and 20 for
+the answer:
+
+| Size | Tokens for the picture | For a request | At most, for an hour |
+| --- | --- | --- | --- |
+| `1280x720` | 1196 | $0.00019 | $0.14 |
+| `640x360` | 299 | $0.00010 | $0.07 |
+| `320x180` | 84 | $0.00008 | $0.06 |
+
+`activity-test --remote` shows the real number of tokens, and
+`snoopy.camera.activity.remote.tokens` counts them. A longer
+`SNOOPY_CAMERA_ACTIVITY_INTERVAL` costs less in proportion. Set a spending limit
+for the key where you get it: the camera has none.
+
+How many screens it gets right at each size has not been measured yet. To do so
+with your own labelled screenshots, see `TestEvaluateRemote` in the source.
 
 ### The model
 
@@ -165,7 +296,7 @@ memory. It takes a few seconds on top of the download:
 It contacts `huggingface.co` and the host under `hf.co` that it sends large
 downloads to (currently `us.aws.cdn.hf.co`), and honours `HTTPS_PROXY` and
 `NO_PROXY`. The exit status is 0 if all is well, 1 if something failed and 2 if
-the command was wrong. **The service itself never downloads anything.**
+the command was wrong. **The service itself never downloads a model.**
 
 The directory belongs to root. The service, which runs as a user of its own, can
 read but not change it; that is why it is not in `/var/lib/snoopy-camera`, where
@@ -243,8 +374,8 @@ to; 1.28.0 has no code for that. The camera also sets
 `ORT_DISABLE_TELEMETRY=1`, in case you configure another library.
 
 From the tarball, install `onnxruntime/libonnxruntime.so` there yourself. A
-`snoopy-camera` that you build without `-tags onnx` cannot classify, and says
-so if it is asked to.
+`snoopy-camera` that you build without `-tags onnx` cannot classify by itself,
+and says so if it is asked to. A remote model works with it.
 
 ### What it costs
 
@@ -264,6 +395,9 @@ mostly for the video. The model runs in one thread and never keeps one busy
 while it waits. If a classification takes longer than the interval, samples are
 skipped, not queued. A still or locked screen costs next to nothing, but the
 memory stays in use.
+
+With a [remote model](#use-a-remote-model), preparing a picture takes about 0.1 s
+of processor time. The local model is in memory as well, in case it is needed.
 
 ## Install and enable
 
@@ -379,12 +513,18 @@ Flag, then environment, then default. systemd reads the environment from
 | `-stale-after` | `SNOOPY_CAMERA_STALE_AFTER` | `3m` | When to say that Snoopy isn't recording, if the recorder runs but sends nothing |
 | `-mac` | `SNOOPY_CAMERA_MAC` | the interface's | MAC address to report; set it on a computer that changes between wired and wireless |
 | `-socket` | `SNOOPY_CAMERA_SOCKET` | `/run/snoopy-camera/frames.sock` | Where the recorder sends pictures |
-| `-activity` | `SNOOPY_CAMERA_ACTIVITY` | `false` | [Classify](#activity-classification) what is on the screen |
+| `-activity=MODE` | `SNOOPY_CAMERA_ACTIVITY` | `off` | [Classify](#activity-classification) what is on the screen: `off`, `local` or `remote`. As a flag it needs the equals sign |
 | `-activity-interval` | `SNOOPY_CAMERA_ACTIVITY_INTERVAL` | `5s` | How often; at least `1s` |
 | `-activity-model` | `SNOOPY_CAMERA_ACTIVITY_MODEL` | `/var/lib/snoopy/activity` | Directory with [the model](#the-model) |
 | `-activity-library` | `SNOOPY_CAMERA_ACTIVITY_LIBRARY` | `/usr/lib/snoopy/libonnxruntime.so` | ONNX Runtime, as installed by the packages |
 | `-activity-threshold` | `SNOOPY_CAMERA_ACTIVITY_THRESHOLD` | the model's, `0.7` | Least probability (0-1) of an activity |
 | `-activity-margin` | `SNOOPY_CAMERA_ACTIVITY_MARGIN` | the model's, `0.6` | Least distance (0-1) to the second most probable one |
+| `-activity-remote-url` | `SNOOPY_CAMERA_ACTIVITY_REMOTE_URL` | `https://api.anthropic.com` | Where the [remote model](#use-a-remote-model) is; gets pictures of the whole screen |
+| `-activity-remote-model` | `SNOOPY_CAMERA_ACTIVITY_REMOTE_MODEL` | `claude-haiku-5-5` | Its name |
+| `-activity-remote-size` | `SNOOPY_CAMERA_ACTIVITY_REMOTE_SIZE` | `1280x720` | Largest picture to send |
+| `-activity-remote-timeout` | `SNOOPY_CAMERA_ACTIVITY_REMOTE_TIMEOUT` | `10s` | How long to wait for an answer; `1s` to `2m` |
+| `-activity-remote-confidence` | `SNOOPY_CAMERA_ACTIVITY_REMOTE_CONFIDENCE` | not asked for | Least confidence (0-1) that the model has to claim |
+| (none) | `SNOOPY_CAMERA_ACTIVITY_REMOTE_KEY` or `SNOOPY_CAMERA_ACTIVITY_REMOTE_AUTH_TOKEN` | | What to sign in with there |
 
 ## Security
 
@@ -402,7 +542,9 @@ Flag, then environment, then default. systemd reads the environment from
 - The service runs as an unprivileged dynamic user in a systemd sandbox.
 - [Activity classification](#activity-classification) is off unless you turn it
   on. What someone does on their computer is personal: tell them, and mind who
-  can see the metrics.
+  can see the metrics. With `SNOOPY_CAMERA_ACTIVITY=remote`,
+  [pictures of the whole screen](#use-a-remote-model) are sent to the configured
+  address.
 
 ## Troubleshooting
 
@@ -416,6 +558,7 @@ Flag, then environment, then default. systemd reads the environment from
 | The service stops with status 2 | A setting is missing or wrong; the log names it |
 | `ffmpeg has no usable H.264 encoder` | Fedora: `sudo dnf install openh264`; or an ffmpeg with `libx264` |
 | `activity classification is off` | The rest of the line says why, and what to run: usually `sudo snoopy-camera fetch-model` |
+| `remote activity classification failed` | The line has the reason; `sudo snoopy-camera activity-test --remote PICTURE` shows what the server says |
 
 To check it without a video recorder:
 

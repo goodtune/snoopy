@@ -323,8 +323,10 @@ sudo systemctl enable --now snoopy-camera.service
 | 3702/udp | ONVIF discovery |
 
 It can also count what the screen is used for (gaming, web browsing, messaging
-and so on), worked out on the computer itself. That is off by default and needs
-a model, which `sudo snoopy-camera fetch-model` downloads: see
+and so on). That is off by default. It can be worked out on the computer itself,
+with a model that `sudo snoopy-camera fetch-model` downloads, or by a remote
+model through the Anthropic Messages API or your own gateway. **The remote one
+gets pictures of the whole screen**, so nothing but your setting turns it on: see
 [activity classification](docs/camera.md#activity-classification).
 
 See [docs/camera.md](docs/camera.md) for adopting it in a video recorder, the
