@@ -119,7 +119,7 @@ password, can then stay on the desktop itself (`SNOOPY_ADDR=127.0.0.1`).
    `192.0.2.20:8000`.
 3. Sign in with the user name and password from `camera.conf`.
 
-The model is *Snoopy* on every computer, and the firmware version is
+The model is *Camera* on every computer, and the firmware version is
 snoopy-camera's: the release, such as `0.6.0`, or `dev-` and the git revision
 for a build from a checkout. `SNOOPY_CAMERA_NAME` is the camera's name, not its
 model.

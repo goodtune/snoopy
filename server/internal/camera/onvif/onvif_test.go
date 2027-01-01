@@ -149,7 +149,7 @@ func TestDescription(t *testing.T) {
 	}
 	info := call(nsDevice, "GetDeviceInformation", "")
 	for field, want := range map[string]string{
-		"Manufacturer": "Snoopy", "Model": "Snoopy", "FirmwareVersion": "1.2.3",
+		"Manufacturer": "Snoopy", "Model": "Camera", "FirmwareVersion": "1.2.3",
 		"SerialNumber": "8a7b6c5d0000", "HardwareId": "snoopy-camera",
 	} {
 		if got := info.text(field); got != want {

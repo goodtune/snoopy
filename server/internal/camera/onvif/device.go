@@ -29,8 +29,9 @@ const (
 )
 
 // model is the same on every computer: the camera's name is in its scopes and
-// host name instead.
-const model = "Snoopy"
+// host name instead. Video recorders show it after the manufacturer: "Snoopy
+// Camera".
+const model = "Camera"
 
 // Device is the camera. Set the exported fields, then call Init.
 type Device struct {

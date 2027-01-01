@@ -266,7 +266,8 @@ CI mirrors these commands; keep them passing locally before pushing.
   in the mDNS TXT record `ver=`. Clients must treat `ver` as informational
   and not compare it to a fixed value. A `snoopy-camera` built from a checkout
   without it says `dev-<revision>[-dirty]` (pure `versionFrom`); ONVIF reports
-  the same value as `FirmwareVersion`, with the fixed model `Snoopy`.
+  the same value as `FirmwareVersion`, with the fixed
+  manufacturer `Snoopy` and model `Camera`.
 - **Attestor (`snoopy-attest`)**: the checks are pure functions over
   injectable `procfs.FS`, a logind `SessionSource` and a clock
   (`attest.Checker`); test them with fake `/proc` trees from
