@@ -49,13 +49,13 @@ func TestClassifyWithoutAModel(t *testing.T) {
 func TestActivityMetrics(t *testing.T) {
 	in, rec := watched(t)
 	var m activity.Metrics = in
-	m.Classified(activity.Gaming)
-	m.Classified(activity.Gaming)
-	m.Classified(activity.Unknown)
-	m.Inferred(50 * time.Millisecond)
+	m.Classified(activity.Gaming, activity.Local)
+	m.Classified(activity.Gaming, activity.Local)
+	m.Classified(activity.Unknown, activity.Local)
+	m.Inferred(activity.Local, 50 * time.Millisecond)
 	m.Skipped(activity.SkipUnchanged)
-	rec.Want(2, "snoopy.camera.activity.classifications", attribute.String("activity", "gaming"))
-	rec.Want(1, "snoopy.camera.activity.classifications", attribute.String("activity", "unknown"))
-	rec.Want(1, "snoopy.camera.activity.inference.duration")
+	rec.Want(2, "snoopy.camera.activity.classifications", attribute.String("activity", "gaming"), attribute.String("source", "local"))
+	rec.Want(1, "snoopy.camera.activity.classifications", attribute.String("activity", "unknown"), attribute.String("source", "local"))
+	rec.Want(1, "snoopy.camera.activity.inference.duration", attribute.String("source", "local"))
 	rec.Want(1, "snoopy.camera.activity.skipped", attribute.String("reason", "unchanged"))
 }

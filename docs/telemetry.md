@@ -208,15 +208,22 @@ decoded, and the last five are absent.
 | `snoopy.camera.encoder.restarts` | counter, `{restart}` | | Times that ffmpeg ended and was started again |
 | `snoopy.camera.video.bytes` | counter, By | | Video written to the disk |
 | `snoopy.camera.video.frames.dropped` | counter, `{frame}` | | Frames not saved because the disk was too slow |
-| `snoopy.camera.activity.classifications` | counter, `{classification}` | `activity`: `gaming`, `terminal`, `web_browsing`, `software_development`, `office_productivity`, `video_playback`, `messaging`, `desktop`, `unknown` | Completed [classifications](camera.md#activity-classification) of the screen, one every five seconds while it is live; in Prometheus `snoopy_camera_activity_classifications_total`. Counts the last answer again while the screen does not change |
-| `snoopy.camera.activity.inference.duration` | histogram, s | | How long the model took, each time it ran |
-| `snoopy.camera.activity.skipped` | counter, `{sample}` | `reason`: `not_live` (locked, or no picture), `unchanged` (counted again), `busy` (the last one is not finished), `error` | Times that the model did not run |
+| `snoopy.camera.activity.classifications` | counter, `{classification}` | `activity`: `gaming`, `terminal`, `web_browsing`, `software_development`, `office_productivity`, `video_playback`, `messaging`, `desktop`, `unknown`; `source`: `local`, `remote` (where the model runs) | Completed [classifications](camera.md#activity-classification) of the screen, one every five seconds while it is live; in Prometheus `snoopy_camera_activity_classifications_total`. Counts the last answer again while the screen does not change |
+| `snoopy.camera.activity.inference.duration` | histogram, s | `source`: `local`, `remote` | How long the model took for each answer; for a remote one, the whole request |
+| `snoopy.camera.activity.skipped` | counter, `{sample}` | `reason`: `not_live` (locked, or no picture), `unchanged` (counted again), `busy` (the last one is not finished), `error` | Times that there was no new answer |
+| `snoopy.camera.activity.remote.requests` | counter, `{request}` | `result`: `ok`, `error`, `timeout`, `refused`, `rate_limited`, `invalid` (not one of the activities, or cut short), `breaker_open` (not sent, because the last ones failed) | Pictures for the [remote model](camera.md#use-a-remote-model) |
+| `snoopy.camera.activity.remote.tokens` | counter, `{token}` | `type`: `input`, `output` | Tokens that the remote model reported, and charges for |
+| `snoopy.camera.activity.fallbacks` | counter, `{classification}` | | Times that the local model was asked because the remote one had no answer |
+| `http.client.request.duration` | histogram, s | `http.request.method`, `http.response.status_code`, `error.type`, ... | Requests to the remote model |
 | `http.server.request.duration` | histogram, s | `http.request.method`, `http.route`, `http.response.status_code`, ... | Requests over HTTP, without event streams. ONVIF's `PullMessages` waits for up to a minute by design |
 
 The `snoopy.camera.activity` metrics are there only if classification is on. The
 share of each activity in the last hour, in PromQL:
 `sum by (activity) (increase(snoopy_camera_activity_classifications_total[1h])) * 5 / 60`
-gives minutes, at the default interval.
+gives minutes, at the default interval. If there is no local model, the screen
+counts as `unknown` from `remote` while the remote one fails. What the remote
+model cost in the last day, in US dollars at the prices of Claude Haiku 5.5:
+`sum(increase(snoopy_camera_activity_remote_tokens_total{type="input"}[1d])) * 0.1e-6 + sum(increase(snoopy_camera_activity_remote_tokens_total{type="output"}[1d])) * 0.5e-6`.
 
 #### Hub
 
@@ -267,6 +274,7 @@ only in the journal. See also [Where the logs are](#where-the-logs-are).
 | `snoopy.hub.upstream.connect` | hub | Opening a desktop's event stream |
 | `snoopy.attest.evaluate` | attestor | One run of all checks: `snoopy.attest.state`, `snoopy.attest.reasons` |
 | `snoopy.attest.heartbeat` | attestor | One heartbeat: `snoopy.attest.state`, `snoopy.attest.heartbeat.result`. The request to KProxy, below it, carries a `traceparent` header |
+| `snoopy.camera.activity.remote` | camera | One request to the [remote model](camera.md#use-a-remote-model), with `snoopy.activity.remote.result` as in the metric. It carries a `traceparent` header. Nothing about the picture or the answer |
 
 A browser's request to the hub and the hub's request to the camera for it are
 one trace. What repeats all the time has no spans: pictures of the live view
@@ -293,7 +301,10 @@ recordings (which contain their time, unless `-template` says otherwise).
 If you turn on [activity classification](camera.md#activity-classification),
 also what kind of thing the screen is used for (`gaming`, `messaging`...) and,
 from that, when. The metric does not name the person, but the host name and
-the recorder's metrics can.
+the recorder's metrics can. What a [remote model](camera.md#use-a-remote-model) is
+sent, if you set one up, is not telemetry and goes only there: **pictures of the
+whole screen**. The telemetry has the number of requests and tokens, and the log
+names the host.
 
 ## Overhead
 

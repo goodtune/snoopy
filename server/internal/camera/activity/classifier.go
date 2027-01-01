@@ -2,6 +2,7 @@ package activity
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"time"
 )
@@ -37,7 +38,7 @@ func newClassifier(m *Model, l Limits, e encoder) *classifier {
 
 func (c *classifier) Close() error { return c.enc.close() }
 
-func (c *classifier) Classify(f Frame) (Result, error) {
+func (c *classifier) Classify(_ context.Context, f Frame) (Result, error) {
 	if err := c.pre.run(f); err != nil {
 		return Result{}, err
 	}

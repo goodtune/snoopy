@@ -363,5 +363,5 @@ func classifyFile(cl activity.Classifier, path string) (activity.Result, error) 
 	if err != nil {
 		return activity.Result{}, err
 	}
-	return cl.Classify(f)
+	return cl.Classify(context.Background(), f)
 }

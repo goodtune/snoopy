@@ -405,26 +405,26 @@ func TestClassifierReusesAnUnchangedScreen(t *testing.T) {
 	c := newClassifier(testModel(), Limits{0.5, 0.1}, e)
 	step := func(rgb color.RGBA, want Activity, runs int) {
 		t.Helper()
-		r, err := c.Classify(plain(rgb, 0))
+		r, err := c.Classify(t.Context(), plain(rgb, 0))
 		if err != nil || r.Activity != want || e.runs != runs {
 			t.Errorf("%v: %+v, %v after %d runs; want %s after %d", rgb, r, err, e.runs, want, runs)
 		}
 	}
 	step(color.RGBA{200, 0, 0, 255}, Gaming, 1)
 	step(color.RGBA{200, 0, 0, 255}, Gaming, 1)
-	if r, _ := c.Classify(plain(color.RGBA{200, 0, 0, 255}, 0)); r.Inference != 0 || r.Score == 0 {
+	if r, _ := c.Classify(t.Context(), plain(color.RGBA{200, 0, 0, 255}, 0)); r.Inference != 0 || r.Score == 0 {
 		t.Errorf("repeated: %+v", r)
 	}
 	// Something small on the screen.
 	f := plain(color.RGBA{200, 0, 0, 255}, 0)
 	f.Image.Y[24*64+32] += 40
-	if _, err := c.Classify(f); err != nil || e.runs != 1 {
+	if _, err := c.Classify(t.Context(), f); err != nil || e.runs != 1 {
 		t.Errorf("a changed pixel: %v, %d runs", err, e.runs)
 	}
 	step(color.RGBA{0, 200, 0, 255}, Terminal, 2)
 	// After an error the same screen is tried again.
 	e.err = errors.New("broken")
-	if _, err := c.Classify(plain(color.RGBA{0, 0, 200, 255}, 0)); err == nil {
+	if _, err := c.Classify(t.Context(), plain(color.RGBA{0, 0, 200, 255}, 0)); err == nil {
 		t.Error("no error")
 	}
 	e.err = nil
@@ -435,8 +435,8 @@ type fakeClassifier struct {
 	classify func(Frame) (Result, error)
 }
 
-func (c fakeClassifier) Classify(f Frame) (Result, error) { return c.classify(f) }
-func (fakeClassifier) Close() error                       { return nil }
+func (c fakeClassifier) Classify(_ context.Context, f Frame) (Result, error) { return c.classify(f) }
+func (fakeClassifier) Close() error                                          { return nil }
 
 type recorded struct {
 	mu   sync.Mutex
@@ -451,9 +451,9 @@ func (m *recorded) add(s string) {
 	}
 	m.seen[s]++
 }
-func (m *recorded) Classified(a Activity)    { m.add(string(a)) }
-func (m *recorded) Inferred(d time.Duration) { m.add("inferred " + d.String()) }
-func (m *recorded) Skipped(s Skip)           { m.add("skipped " + string(s)) }
+func (m *recorded) Classified(a Activity, _ Source)    { m.add(string(a)) }
+func (m *recorded) Inferred(_ Source, d time.Duration) { m.add("inferred " + d.String()) }
+func (m *recorded) Skipped(s Skip)                     { m.add("skipped " + string(s)) }
 func (m *recorded) expect(t *testing.T, when string, want map[string]int) {
 	t.Helper()
 	m.mu.Lock()
@@ -472,6 +472,7 @@ func TestSampler(t *testing.T) {
 			calls  int
 			fail   error
 			took   = 50 * time.Millisecond
+			none   bool
 			logged strings.Builder
 			m      recorded
 		)
@@ -479,9 +480,12 @@ func TestSampler(t *testing.T) {
 			Classifier: fakeClassifier{func(f Frame) (Result, error) {
 				mu.Lock()
 				calls++
-				d, err := took, fail
+				d, err, none := took, fail, none
 				mu.Unlock()
 				time.Sleep(d)
+				if none {
+					return Result{Activity: Unknown, Source: Remote, NoAnswer: true}, nil
+				}
 				return Result{Activity: Gaming, Inference: d}, err
 			}},
 			Latest:  func() *Frame { mu.Lock(); defer mu.Unlock(); return latest },
@@ -523,6 +527,20 @@ func TestSampler(t *testing.T) {
 		set(&Frame{ID: 3}, time.Millisecond, nil)
 		wait(1)
 		m.expect(t, "recovered", map[string]int{"gaming": 1, "inferred 1ms": 1})
+
+		// Without an answer, the same picture is tried again.
+		mu.Lock()
+		none = true
+		mu.Unlock()
+		set(&Frame{ID: 5}, 0, nil)
+		wait(2)
+		m.expect(t, "no answer", map[string]int{"unknown": 2, "skipped error": 2})
+		mu.Lock()
+		none = false
+		mu.Unlock()
+		set(&Frame{ID: 5}, time.Millisecond, nil)
+		wait(1)
+		m.expect(t, "an answer", map[string]int{"gaming": 1, "inferred 1ms": 1})
 
 		// Stopping waits for the classification that is going on, so that
 		// the classifier can be closed.

@@ -9,10 +9,12 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
 	"snoopy/internal/camera/activity"
+	"snoopy/internal/camera/activity/remote"
 	"snoopy/internal/telemetry"
 )
 
@@ -44,6 +46,9 @@ type instruments struct {
 	activities        metric.Int64Counter
 	activitySkipped   metric.Int64Counter
 	inferenceDuration metric.Float64Histogram
+	remoteRequests    metric.Int64Counter
+	remoteTokens      metric.Int64Counter
+	fallbacks         metric.Int64Counter
 
 	// For the gauges. The functions are set while the parts are put
 	// together, before observe.
@@ -65,25 +70,59 @@ func newInstruments(t *telemetry.Telemetry) *instruments {
 	in.encoderRestarts = counter("snoopy.camera.encoder.restarts", "{restart}", "Times that the video encoder ended and was started again")
 	in.videoBytes = counter("snoopy.camera.video.bytes", "By", "Video written to the disk")
 	in.framesDropped = counter("snoopy.camera.video.frames.dropped", "{frame}", "Frames not saved because the disk was too slow")
-	in.activities = counter("snoopy.camera.activity.classifications", "{classification}", "Completed classifications of the screen, by activity")
+	in.activities = counter("snoopy.camera.activity.classifications", "{classification}", "Completed classifications of the screen, by activity and by where the model runs")
 	in.activitySkipped = counter("snoopy.camera.activity.skipped", "{sample}", "Samples of the screen for which the model did not run, by reason")
 	in.inferenceDuration, _ = t.Meter.Float64Histogram("snoopy.camera.activity.inference.duration", metric.WithUnit("s"),
-		metric.WithDescription("Time that the model took for one picture"),
-		metric.WithExplicitBucketBoundaries(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.15, 0.25, 0.5, 1))
+		metric.WithDescription("Time that the model took for one picture; for a remote one, the whole request"),
+		metric.WithExplicitBucketBoundaries(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.15, 0.25, 0.5, 1, 2.5, 5, 10, 30))
+	in.remoteRequests = counter("snoopy.camera.activity.remote.requests", "{request}", "Pictures for the remote model, by result")
+	in.remoteTokens = counter("snoopy.camera.activity.remote.tokens", "{token}", "Tokens that the remote model charged for, by type")
+	in.fallbacks = counter("snoopy.camera.activity.fallbacks", "{classification}", "Times that the local model was used because the remote one failed")
 	return in
 }
 
 // Classified, Inferred and Skipped implement activity.Metrics.
-func (in *instruments) Classified(a activity.Activity) {
-	in.activities.Add(context.Background(), 1, metric.WithAttributes(attribute.String("activity", string(a))))
+func (in *instruments) Classified(a activity.Activity, s activity.Source) {
+	in.activities.Add(context.Background(), 1, metric.WithAttributes(attribute.String("activity", string(a)), attribute.String("source", string(s))))
 }
 
-func (in *instruments) Inferred(d time.Duration) {
-	in.inferenceDuration.Record(context.Background(), d.Seconds())
+func (in *instruments) Inferred(s activity.Source, d time.Duration) {
+	in.inferenceDuration.Record(context.Background(), d.Seconds(), metric.WithAttributes(attribute.String("source", string(s))))
 }
 
 func (in *instruments) Skipped(why activity.Skip) {
 	in.activitySkipped.Add(context.Background(), 1, metric.WithAttributes(attribute.String("reason", string(why))))
+}
+
+// RemotePaused and FellBack implement activity.FallbackMetrics.
+func (in *instruments) RemotePaused() { in.remoteRequest(context.Background(), remote.Paused) }
+
+func (in *instruments) FellBack() { in.fallbacks.Add(context.Background(), 1) }
+
+func (in *instruments) remoteRequest(ctx context.Context, o remote.Outcome) {
+	in.remoteRequests.Add(ctx, 1, metric.WithAttributes(attribute.String("result", string(o))))
+}
+
+// beginRemote is remote.Options.Begin: a span and the counters for each
+// request to the remote model. What the model answered is not in the span.
+func (in *instruments) beginRemote(ctx context.Context) (context.Context, func(remote.Exchange)) {
+	ctx, span := in.Tracer.Start(ctx, "snoopy.camera.activity.remote", trace.WithSpanKind(trace.SpanKindClient))
+	return ctx, func(x remote.Exchange) {
+		defer span.End()
+		span.SetAttributes(attribute.String("snoopy.activity.remote.result", string(x.Outcome)))
+		if x.Status != 0 {
+			span.SetAttributes(attribute.Int("http.response.status_code", x.Status))
+		}
+		if x.Outcome != remote.OK {
+			span.SetStatus(codes.Error, string(x.Outcome))
+		}
+		in.remoteRequest(ctx, x.Outcome)
+		for kind, n := range map[string]int64{"input": x.InputTokens, "output": x.OutputTokens} {
+			if n > 0 {
+				in.remoteTokens.Add(ctx, n, metric.WithAttributes(attribute.String("type", kind)))
+			}
+		}
+	}
 }
 
 // observe starts reporting the gauges.

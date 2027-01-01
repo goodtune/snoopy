@@ -67,7 +67,7 @@ func (l Library) Try(dir string) (err error) {
 	if err != nil {
 		return err
 	}
-	r, err := c.Classify(f)
+	r, err := c.Classify(context.Background(), f)
 	if err == nil && r.Score == 0 {
 		return errors.New("the image encoder does not return usable numbers")
 	}

@@ -66,7 +66,7 @@ func TestImportWithONNXRuntime(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r, err := c.Classify(f)
+		r, err := c.Classify(t.Context(), f)
 		best, top := activity.Unknown, math.Inf(-1)
 		for _, k := range activity.Activities {
 			var dot float64
