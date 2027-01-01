@@ -13,6 +13,7 @@ import (
 	"snoopy/internal/camera/onvif"
 	"snoopy/internal/hub/hubtest"
 	"snoopy/internal/hub/registry"
+	"snoopy/internal/telemetry"
 )
 
 func TestParseCameraLogins(t *testing.T) {
@@ -52,7 +53,7 @@ func TestRunWithCamera(t *testing.T) {
 	desktop := hubtest.NewFake()
 	defer desktop.Close()
 	desktop.Publish("1.jpg", []byte("\xff\xd8one\xff\xd9"))
-	camera := &onvif.Device{User: "viewer", Password: "hunter2", Web: desktop.Server.Config.Handler, Logf: t.Logf}
+	camera := &onvif.Device{User: "viewer", Password: "hunter2", Web: desktop.Server.Config.Handler, Log: telemetry.Logf(t.Logf)}
 	camera.Init()
 	srv := httptest.NewServer(camera)
 	defer srv.Close()

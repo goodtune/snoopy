@@ -4,13 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+
+	"snoopy/internal/telemetry"
 )
 
 // errConnectionLost is returned when the session bus goes away (for example
@@ -202,6 +208,8 @@ type loopConfig struct {
 	// lockdownRetry is the wait between attempts while saving to disk is
 	// disabled. Zero means lockdownRetryDelay; tests shorten it.
 	lockdownRetry time.Duration
+	// in is where to log and count; nil means the standard logger only.
+	in *instruments
 }
 
 // recorder is the record loop's state. Only active (if non-nil) may hold a
@@ -209,6 +217,7 @@ type loopConfig struct {
 // GNOME Shell allows one recording per D-Bus client.
 type recorder struct {
 	cfg           loopConfig
+	in            *instruments
 	a, b          screencaster
 	active, spare screencaster
 	file          string // file being written by active
@@ -258,13 +267,42 @@ type recorder struct {
 	lastSize   int64
 	lastMod    time.Time
 	lastChange time.Time
+
+	// rotation is the trace of a switch from one recording to the next, from
+	// the request for the next one until the old one is stopped.
+	rotation *tracedSpan
 }
 
 type pendingStart struct {
 	sc     screencaster
 	answer chan startAnswer // buffered: nobody may be left to read it
 	late   bool             // startTimeout has passed
+	began  time.Time
+	trace  tracedSpan
 }
+
+// tracedSpan is a span with the context that makes others its children.
+type tracedSpan struct {
+	ctx  context.Context //nolint:containedctx // spans last from one event of the loop to another
+	span trace.Span
+}
+
+func (r *recorder) startSpan(ctx context.Context, name, reason string) tracedSpan {
+	ctx, span := r.in.Tracer.Start(ctx, name, trace.WithAttributes(attribute.String("snoopy.start.reason", reason)))
+	return tracedSpan{ctx, span}
+}
+
+// Why a recording is started: the "snoopy.start.reason" of its spans.
+const (
+	whyFirst    = "first"
+	whySegment  = "segment"  // the current segment is complete
+	whyRetry    = "retry"    // nothing is recording, and the last start failed
+	whyFallback = "fallback" // the recording had to be stopped first
+	whyUnlocked = "unlocked"
+	whyResumed  = "resumed"
+	whyStalled  = "stalled"
+	whyError    = "screencast_error"
+)
 
 type startAnswer struct {
 	file string
@@ -312,7 +350,11 @@ func recordLoop(ctx context.Context, cfg loopConfig, a, b screencaster) error {
 	if cfg.lockdownRetry <= 0 {
 		cfg.lockdownRetry = lockdownRetryDelay
 	}
-	r := &recorder{cfg: cfg, a: a, b: b, spare: a, timer: stoppedTimer(), overdue: stoppedTimer()}
+	if cfg.in == nil {
+		cfg.in = stdLog()
+	}
+	log := cfg.in.log
+	r := &recorder{cfg: cfg, in: cfg.in, a: a, b: b, spare: a, timer: stoppedTimer(), overdue: stoppedTimer()}
 	defer r.timer.Stop()
 	defer r.overdue.Stop()
 
@@ -323,40 +365,49 @@ func recordLoop(ctx context.Context, cfg loopConfig, a, b screencaster) error {
 	}
 
 	defer func() {
+		r.abandonSpans()
+		r.in.pending.Store(false)
+		r.in.recording.Store(false)
 		if r.active == nil {
 			return
 		}
 		if err := r.active.Stop(); err != nil {
-			log.Printf("Stop screencast on exit failed: %v", err)
+			log.Warn(fmt.Sprintf("Stop screencast on exit failed: %v", err))
 		}
 	}()
 
 	if r.locked {
-		log.Printf("Session is locked; recording will start when it is unlocked")
+		log.Info("Session is locked; recording will start when it is unlocked")
 	} else {
-		r.begin(r.spare)
+		r.begin(r.spare, whyFirst)
 	}
 
 	healthCheckTicker := time.NewTicker(cfg.healthCheck)
 	defer healthCheckTicker.Stop()
 
 	for {
+		r.in.pending.Store(r.pending != nil)
+		r.in.recording.Store(r.active != nil && !r.locked) // locking ends a recording
+
 		var answer <-chan startAnswer
 		if r.pending != nil {
 			answer = r.pending.answer
 		}
 		select {
 		case <-ctx.Done():
-			log.Printf("Received shutdown signal, cleaning up...")
+			log.Info("Received shutdown signal, cleaning up...")
 			return nil
 
 		case <-healthCheckTicker.C:
 			if err := r.ping(); err != nil {
-				log.Printf("DBus session connection lost")
+				log.Error("DBus session connection lost")
 				return err
 			}
 			if reason := r.stalled(time.Now()); reason != "" {
-				r.fresh(reason)
+				if r.pending == nil {
+					r.in.stallRestarts.Add(ctx, 1)
+				}
+				r.fresh(whyStalled, reason)
 			}
 
 		case ans := <-answer:
@@ -371,7 +422,7 @@ func recordLoop(ctx context.Context, cfg loopConfig, a, b screencaster) error {
 
 		case ev, ok := <-events:
 			if !ok {
-				log.Printf("Session events unavailable; relying on stall detection (-stall-timeout)")
+				log.Warn("Session events unavailable; relying on stall detection (-stall-timeout)")
 				events = nil
 				continue
 			}
@@ -385,7 +436,11 @@ func recordLoop(ctx context.Context, cfg loopConfig, a, b screencaster) error {
 			if r.active == nil && r.locked {
 				continue // starting is refused while locked; unlock restarts
 			}
-			r.begin(r.spare)
+			why := whySegment
+			if r.active == nil {
+				why = whyRetry
+			}
+			r.begin(r.spare, why)
 		}
 	}
 }
@@ -400,20 +455,20 @@ func (r *recorder) event(ev sessionEvent) {
 	switch ev {
 	case evLocked:
 		if !r.locked {
-			log.Printf("Session locked: GNOME Shell stops screencasts until unlock")
+			r.in.log.Info("Session locked: GNOME Shell stops screencasts until unlock")
 		}
 		r.setLocked(true)
 	case evUnlocked:
 		r.setLocked(false)
 		r.quick, r.retries = true, 0
-		r.fresh("session unlocked")
+		r.fresh(whyUnlocked, "session unlocked")
 	case evResumed:
 		if r.locked {
-			log.Printf("Resumed from suspend while locked; waiting for unlock")
+			r.in.log.Info("Resumed from suspend while locked; waiting for unlock")
 			return
 		}
 		r.quick, r.retries = true, 0
-		r.fresh("resumed from suspend")
+		r.fresh(whyResumed, "resumed from suspend")
 	case evScreencastError:
 		switch {
 		case r.locked:
@@ -421,13 +476,14 @@ func (r *recorder) event(ev sessionEvent) {
 			// client; unlock starts the next segment.
 			r.discard()
 		case r.active != nil:
-			r.fresh("GNOME Shell reported a screencast error")
+			r.fresh(whyError, "GNOME Shell reported a screencast error")
 		}
 	}
 }
 
 func (r *recorder) setLocked(locked bool) {
 	r.locked = locked
+	r.in.locked.Store(locked)
 	if r.cfg.onLocked != nil {
 		r.cfg.onLocked(locked)
 	}
@@ -435,24 +491,38 @@ func (r *recorder) setLocked(locked bool) {
 
 // fresh starts a new segment now. If a start is pending already, that is the
 // new segment.
-func (r *recorder) fresh(reason string) {
+func (r *recorder) fresh(why, reason string) {
 	if r.pending != nil {
 		return
 	}
 	if !r.lockdown {
-		log.Printf("Starting a fresh segment: %s", reason)
+		level := slog.LevelInfo
+		if why == whyStalled || why == whyError {
+			level = slog.LevelWarn
+		}
+		// The recording's whole path is for the local log only.
+		r.in.log.Log(context.Background(), level, "Starting a fresh segment: "+r.withoutDir(reason),
+			telemetry.LocalText("Starting a fresh segment: %s", reason))
 	}
-	r.begin(r.spare)
+	r.begin(r.spare, why)
 }
 
 // begin asks for a recording on sc, which must be idle, unless a request is
 // pending. Every start goes through here. The active recording, if any, goes
 // on until the new one has started, so that they overlap.
-func (r *recorder) begin(sc screencaster) {
+func (r *recorder) begin(sc screencaster, why string) {
 	if r.pending != nil {
 		return
 	}
-	p := &pendingStart{sc: sc, answer: make(chan startAnswer, 1)}
+	parent := context.Background()
+	if r.active != nil && r.rotation == nil {
+		t := r.startSpan(parent, "snoopy.recorder.rotation", why)
+		r.rotation = &t
+	}
+	if r.rotation != nil {
+		parent = r.rotation.ctx
+	}
+	p := &pendingStart{sc: sc, answer: make(chan startAnswer, 1), began: time.Now(), trace: r.startSpan(parent, "snoopy.recorder.start", why)}
 	go func() {
 		file, err := sc.Start(r.cfg.template)
 		p.answer <- startAnswer{file, err}
@@ -460,6 +530,45 @@ func (r *recorder) begin(sc screencaster) {
 	r.pending = p
 	r.timer.Stop()
 	r.overdue.Reset(r.cfg.startTimeout)
+}
+
+// ended counts the pending start and ends its trace.
+func (r *recorder) ended(p *pendingStart, how string, err error) {
+	r.in.starts.Add(p.trace.ctx, 1, result(how))
+	r.in.startDuration.Record(p.trace.ctx, time.Since(p.began).Seconds(), result(how))
+	p.trace.span.SetAttributes(attribute.String("snoopy.start.result", how))
+	if err != nil {
+		p.trace.span.SetStatus(codes.Error, err.Error())
+	}
+	p.trace.span.End()
+}
+
+// retryIn arms the timer for the next attempt after p.
+func (r *recorder) retryIn(p *pendingStart, d time.Duration) {
+	p.trace.span.AddEvent("retry", trace.WithAttributes(attribute.Float64("snoopy.retry.delay", d.Seconds())))
+	r.timer.Reset(d)
+}
+
+// endRotation ends the trace of the switch to another recording, if there is
+// one going on.
+func (r *recorder) endRotation(problem string) {
+	if r.rotation == nil {
+		return
+	}
+	if problem != "" {
+		r.rotation.span.SetStatus(codes.Error, problem)
+	}
+	r.rotation.span.End()
+	r.rotation = nil
+}
+
+// abandonSpans ends the traces of what was going on when the loop ended.
+func (r *recorder) abandonSpans() {
+	if r.pending != nil {
+		r.pending.trace.span.AddEvent("canceled")
+		r.pending.trace.span.End()
+	}
+	r.endRotation("")
 }
 
 // poll handles the pending start's answer if it has arrived.
@@ -478,43 +587,58 @@ func (r *recorder) poll(ctx context.Context) (bool, error) {
 // answered handles the answer to the pending start. It returns an error only
 // if the connection is lost.
 func (r *recorder) answered(ctx context.Context, ans startAnswer) error {
-	sc := r.pending.sc
+	p := r.pending
+	sc := p.sc
 	r.pending = nil
 	r.overdue.Stop()
 
 	if ans.err == nil {
-		r.started(ctx, sc, ans.file)
+		if p.late {
+			p.trace.span.AddEvent("adopted")
+		}
+		r.ended(p, startOK, nil)
+		r.started(ctx, p, ans.file)
 		return nil
 	}
+	how := startRefused
+	if isSaveToDiskDisabled(ans.err) {
+		how = startLockdown
+	}
+	defer r.ended(p, how, ans.err)
 	if err := r.ping(); err != nil {
 		return err
 	}
 	switch {
-	case isSaveToDiskDisabled(ans.err):
+	case how == startLockdown:
 		r.discard()
+		r.endRotation("saving to disk is disabled")
 		r.spare = sc // the other client would get the same answer
 		r.enterLockdown()
-		r.timer.Reset(r.cfg.lockdownRetry)
+		r.retryIn(p, r.cfg.lockdownRetry)
 
 	case r.active != nil:
 		// GNOME Shell may not manage two recordings at once (or this client
 		// is stuck): stop the current one and start again on its client.
-		log.Printf("Start next screencast failed, falling back to stop/start: %v", ans.err)
+		r.in.log.WarnContext(p.trace.ctx, fmt.Sprintf("Start next screencast failed, falling back to stop/start: %v", ans.err))
+		if r.rotation != nil {
+			r.rotation.span.AddEvent("fallback")
+		}
 		cur := r.active
 		r.discard()
 		sleepCtx(ctx, r.cfg.pause)
 		if ctx.Err() == nil {
-			r.begin(cur)
+			r.begin(cur, whyFallback)
 		}
 
 	default:
+		r.endRotation("the next recording did not start")
 		r.lockdown = false
 		r.spare = r.other(sc)
 		if r.locked {
 			return nil // expected; unlock starts again
 		}
-		r.failed("Start screencast failed, retrying: %v", ans.err)
-		r.timer.Reset(r.backoff())
+		r.failed(p, "Start screencast failed, retrying: %v", ans.err)
+		r.retryIn(p, r.backoff())
 	}
 	return nil
 }
@@ -531,7 +655,8 @@ func (r *recorder) unanswered(ctx context.Context) error {
 	}
 	if !p.late {
 		p.late = true
-		r.failed("GNOME Shell has not answered a screencast request for %s; waiting up to %s before asking again", r.cfg.startTimeout, r.cfg.giveUp)
+		p.trace.span.AddEvent("timeout")
+		r.failed(p, "GNOME Shell has not answered a screencast request for %s; waiting up to %s before asking again", r.cfg.startTimeout, r.cfg.giveUp)
 		r.overdue.Reset(r.cfg.giveUp - r.cfg.startTimeout)
 		return nil
 	}
@@ -544,31 +669,37 @@ func (r *recorder) unanswered(ctx context.Context) error {
 	}
 	// The active recording, if any, goes on: nothing says it is bad.
 	r.pending = nil
-	r.timer.Reset(r.backoff())
+	r.retryIn(p, r.backoff())
+	r.ended(p, startTimeout, errors.New("GNOME Shell did not answer"))
+	r.endRotation("the next recording did not start")
 	return nil
 }
 
 // failed logs the first problem of a spell.
-func (r *recorder) failed(format string, args ...any) {
+func (r *recorder) failed(p *pendingStart, format string, args ...any) {
 	if !r.failing.IsZero() {
 		return
 	}
 	r.failing = time.Now()
-	log.Printf(format, args...)
+	r.in.log.WarnContext(p.trace.ctx, fmt.Sprintf(format, args...))
 }
 
-// started makes sc's new recording the active one and stops the previous one.
-func (r *recorder) started(ctx context.Context, sc screencaster, file string) {
-	prev := r.active
+// started makes p's new recording the active one and stops the previous one.
+func (r *recorder) started(ctx context.Context, p *pendingStart, file string) {
+	sc, prev := p.sc, r.active
+	say := func(format string, args ...any) {
+		text := fmt.Sprintf(format, args...)
+		r.in.log.InfoContext(p.trace.ctx, text+": "+filepath.Base(file), recordingAttr(file), telemetry.LocalText("%s: %s", text, file))
+	}
 	switch {
 	case r.lockdown:
-		log.Printf("Saving to disk is allowed again; started recording: %s", file)
+		say("Saving to disk is allowed again; started recording")
 	case !r.failing.IsZero():
-		log.Printf("Recording started, %s after the first failure: %s", time.Since(r.failing).Round(time.Second), file)
+		say("Recording started, %s after the first failure", time.Since(r.failing).Round(time.Second))
 	case prev != nil:
-		log.Printf("Started next recording: %s", file)
+		say("Started next recording")
 	default:
-		log.Printf("Started recording: %s", file)
+		say("Started recording")
 	}
 	r.active, r.spare, r.file = sc, r.other(sc), file
 	if r.cfg.onRecording != nil {
@@ -578,10 +709,12 @@ func (r *recorder) started(ctx context.Context, sc screencaster, file string) {
 	r.lastSize, r.lastMod, r.lastChange = -1, time.Time{}, time.Now()
 	if prev != nil {
 		if err := prev.Stop(); err != nil {
-			log.Printf("Stop previous screencast failed (may already be stopped): %v", err)
+			r.in.log.Warn(fmt.Sprintf("Stop previous screencast failed (may already be stopped): %v", err))
 		}
+		r.endRotation("")
 		sleepCtx(ctx, r.cfg.pause)
 	}
+	r.endRotation("") // after a fallback
 	r.timer.Reset(r.cfg.segment)
 }
 
@@ -599,7 +732,7 @@ func (r *recorder) enterLockdown() {
 		return
 	}
 	r.lockdown = true
-	log.Printf("Recording is disabled by this session's lockdown setting (org.gnome.desktop.lockdown disable-save-to-disk); retrying every %s", r.cfg.lockdownRetry)
+	r.in.log.Warn(fmt.Sprintf("Recording is disabled by this session's lockdown setting (org.gnome.desktop.lockdown disable-save-to-disk); retrying every %s", r.cfg.lockdownRetry))
 }
 
 // discard stops the active client, if any, and forgets it. Errors are only
@@ -609,7 +742,7 @@ func (r *recorder) discard() {
 		return
 	}
 	if err := r.active.Stop(); err != nil {
-		log.Printf("Stop screencast failed (may already be stopped): %v", err)
+		r.in.log.Warn(fmt.Sprintf("Stop screencast failed (may already be stopped): %v", err))
 	}
 	r.spare = r.other(r.active)
 	r.active = nil
@@ -666,6 +799,14 @@ func (r *recorder) stalled(now time.Time) string {
 		return fmt.Sprintf("segment file unreadable for %s (%v)", r.cfg.stallTimeout, err)
 	}
 	return fmt.Sprintf("segment file %s unchanged for %s", r.file, r.cfg.stallTimeout)
+}
+
+// withoutDir names the recording in s without its directory.
+func (r *recorder) withoutDir(s string) string {
+	if r.file == "" {
+		return s
+	}
+	return strings.ReplaceAll(s, r.file, filepath.Base(r.file))
 }
 
 // sleepCtx sleeps for d or until ctx is done.

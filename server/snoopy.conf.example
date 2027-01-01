@@ -8,7 +8,7 @@
 # Managed mode (system-wide /etc/snoopy/snoopy.conf only; ignored elsewhere).
 # For supervised desktops: the settings in this file become final. Snoopy
 # then ignores ~/.config/snoopy/snoopy.conf, every other SNOOPY_* environment
-# variable and command-line flags, using only this file plus the built-in
+# variable, OTEL_* variables and command-line flags, using only this file plus the built-in
 # defaults, and logs the names of the settings it ignored. It only takes
 # effect if this file is owned by root and not group- or world-writable
 # (sudo chown root:root /etc/snoopy/snoopy.conf && sudo chmod 0644 ...);
@@ -44,3 +44,16 @@
 # new picture a second. With 0, each recording above is deleted once all of it
 # has been saved there. Recordings from before snoopy started are never touched.
 #SNOOPY_KEEP_RECORDINGS=1
+
+# Telemetry (optional; see /usr/share/doc/snoopy/telemetry.md): metrics, logs
+# and traces for an OpenTelemetry collector, for example Grafana Alloy on this
+# computer. Off until an endpoint is set. Other standard OTEL_* variables work
+# too; only OTLP over HTTP is supported.
+# With an endpoint, logs go to the collector INSTEAD OF the journal, which then
+# has only start-up, fatal errors and what cannot be delivered. To keep logs in
+# the journal and send metrics and traces only: OTEL_LOGS_EXPORTER=none
+#OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+#OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=home
+#OTEL_LOGS_EXPORTER=none
+# With SNOOPY_MANAGED=1 only the OTEL_* settings in this file count, not those in
+# the user's environment. Every user can read this file: put no token here.

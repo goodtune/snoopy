@@ -29,7 +29,8 @@ Type=simple
 # the per-user file is read last, so it overrides the system-wide one.
 # Managed mode: if /etc/snoopy/snoopy.conf sets SNOOPY_MANAGED=1 and is owned
 # by root and not group- or world-writable, snoopy reads that file itself and
-# ignores the environment (including the per-user file) and any flags. Both
+# ignores the environment (including the per-user file and OTEL_* variables for
+# telemetry, see /usr/share/doc/snoopy/telemetry.md) and any flags. Both
 # lines stay so unmanaged desktops can still use the per-user file.
 # Every logged-in user has a recorder of their own. It listens on no port: the
 # live picture goes over a local socket to snoopy-camera.service, which is the

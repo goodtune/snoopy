@@ -15,6 +15,8 @@ import (
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4/seekablebuffer"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mp4/codecs"
+
+	"snoopy/internal/telemetry"
 )
 
 const (
@@ -48,11 +50,11 @@ type store struct {
 	keep    time.Duration // older files are deleted; 0 keeps them
 	free    uint64        // bytes to leave free on the disk
 	saved   func()        // the video up to about now is on the disk
-	logf    func(string, ...any)
+	in      *instruments
 	// freeBytes returns the free space in dir (statfs; faked in tests).
 	freeBytes func(dir string) (uint64, error)
 
-	in      chan saveFrame
+	queue   chan saveFrame
 	dropped bool
 
 	// The rest belongs to run.
@@ -70,14 +72,14 @@ type store struct {
 	outOfSpace bool
 }
 
-func newStore(cfg Config, saved func(), logf func(string, ...any)) (*store, error) {
+func newStore(cfg Config, saved func(), in *instruments) (*store, error) {
 	if err := os.MkdirAll(cfg.VideoDir, 0o700); err != nil {
 		return nil, fmt.Errorf("video directory: %w", err)
 	}
 	return &store{
 		dir: cfg.VideoDir, segment: cfg.VideoSegment,
 		keep: time.Duration(cfg.VideoDays) * 24 * time.Hour, free: uint64(cfg.VideoFreeGB) << 30, //nolint:gosec // validated
-		saved: saved, logf: logf, freeBytes: freeBytes, in: make(chan saveFrame, 256),
+		saved: saved, in: in, freeBytes: freeBytes, queue: make(chan saveFrame, 256),
 	}, nil
 }
 
@@ -93,27 +95,28 @@ func freeBytes(dir string) (uint64, error) {
 // not hold up the live picture. It is called from one goroutine.
 func (s *store) add(f saveFrame) {
 	select {
-	case s.in <- f:
+	case s.queue <- f:
 		s.dropped = false
 	default:
+		s.in.framesDropped.Add(context.Background(), 1)
 		if !s.dropped {
 			s.dropped = true
-			s.logf("saving video: the disk is too slow, frames are lost")
+			s.in.log.Warn("saving video: the disk is too slow, frames are lost")
 		}
 	}
 }
 
 func (s *store) run(ctx context.Context) {
-	s.logf("saving video in %s", s.dir)
+	s.in.log.Info("saving video", telemetry.LocalText("saving video in %s", s.dir))
 	for {
 		select {
 		case <-ctx.Done():
-			for len(s.in) > 0 {
-				s.frame(<-s.in)
+			for len(s.queue) > 0 {
+				s.frame(<-s.queue)
 			}
 			s.close(time.Now())
 			return
-		case f := <-s.in:
+		case f := <-s.queue:
 			s.frame(f)
 		}
 	}
@@ -157,7 +160,7 @@ func (s *store) frame(f saveFrame) {
 
 func (s *store) fail(now time.Time, err error) {
 	if !s.failed {
-		s.logf("saving video: %v; trying again every %s", err, retryStore)
+		s.in.log.Warn(fmt.Sprintf("saving video: %v; trying again every %s", err, retryStore))
 	}
 	s.failed = true
 	s.notBefore = now.Add(retryStore)
@@ -199,7 +202,7 @@ func (s *store) open(first saveFrame) error {
 	var b seekablebuffer.Buffer
 	err := fmp4.Init{Tracks: []*fmp4.InitTrack{{ID: 1, TimeScale: videoTimeScale, Codec: &codecs.H264{SPS: s.sps, PPS: s.pps}}}}.Marshal(&b)
 	if err == nil {
-		_, err = f.Write(b.Bytes())
+		err = s.write(f, b.Bytes())
 	}
 	if err != nil {
 		_ = f.Close()
@@ -208,6 +211,12 @@ func (s *store) open(first saveFrame) error {
 	}
 	s.f, s.user, s.opened, s.written, s.seq, s.synced = f, first.user, first.at, 0, 0, first.at
 	return nil
+}
+
+func (s *store) write(f *os.File, b []byte) error {
+	n, err := f.Write(b)
+	s.in.videoBytes.Add(context.Background(), int64(n))
+	return err
 }
 
 // flush writes the collected group, which lasted until end.
@@ -236,7 +245,7 @@ func (s *store) flush(end time.Time) {
 	var b seekablebuffer.Buffer
 	err := fmp4.Part{SequenceNumber: s.seq, Tracks: []*fmp4.PartTrack{{ID: 1, BaseTime: s.written, Samples: samples}}}.Marshal(&b)
 	if err == nil {
-		_, err = s.f.Write(b.Bytes())
+		err = s.write(s.f, b.Bytes())
 	}
 	if err == nil && (end.Sub(s.synced) >= syncEvery || end.Before(s.synced)) {
 		err = s.sync(end)
@@ -256,7 +265,7 @@ func (s *store) sync(now time.Time) error {
 	s.synced = now
 	if s.failed {
 		s.failed = false
-		s.logf("saving video again")
+		s.in.log.Info("saving video again")
 	}
 	s.saved()
 	return nil
@@ -283,7 +292,7 @@ func (s *store) close(now time.Time) {
 func (s *store) tidy(now time.Time) {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
-		s.logf("saving video: %v", err)
+		s.in.log.Warn(fmt.Sprintf("saving video: %v", err))
 		return
 	}
 	type video struct {
@@ -303,10 +312,10 @@ func (s *store) tidy(now time.Time) {
 		v := videos[0]
 		videos = videos[1:]
 		if err := os.Remove(v.path); err != nil {
-			s.logf("saving video: %v", err)
+			s.in.log.Warn(fmt.Sprintf("saving video: %v", err))
 			return false
 		}
-		s.logf("deleted %s: %s", filepath.Base(v.path), why)
+		s.in.log.Info(fmt.Sprintf("deleted %s: %s", filepath.Base(v.path), why), "recording", filepath.Base(v.path))
 		return true
 	}
 	for s.keep > 0 && len(videos) > 0 && now.Sub(videos[0].at) > s.keep {
@@ -316,7 +325,7 @@ func (s *store) tidy(now time.Time) {
 	for {
 		n, err := s.freeBytes(s.dir)
 		if err != nil {
-			s.logf("saving video: free space: %v", err)
+			s.in.log.Warn(fmt.Sprintf("saving video: free space: %v", err))
 			break
 		}
 		if low = n < s.free; !low || len(videos) == 0 {
@@ -326,10 +335,10 @@ func (s *store) tidy(now time.Time) {
 	}
 	if low != s.outOfSpace {
 		if low {
-			s.logf("NOT saving video: the disk is nearly full and there is no older video to delete")
+			s.in.log.Error("NOT saving video: the disk is nearly full and there is no older video to delete")
 			s.close(now)
 		} else {
-			s.logf("there is room to save video again")
+			s.in.log.Info("there is room to save video again")
 		}
 		s.outOfSpace = low
 	}

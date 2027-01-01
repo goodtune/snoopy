@@ -1,7 +1,8 @@
 package main
 
 import (
-	"log"
+	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 
@@ -96,17 +97,17 @@ func skipReason(src userSessionSource, uid uint32) (string, error) {
 // record (see skipReason), asking logind on the system bus, or "". Any
 // failure is logged in one line and reported as "" so it never blocks
 // recording.
-func notRecordableSession() string {
+func notRecordableSession(log *slog.Logger) string {
 	c, err := logind.Connect()
 	if err != nil {
-		log.Printf("Session check skipped (logind unavailable): %v", err)
+		log.Warn(fmt.Sprintf("Session check skipped (logind unavailable): %v", err))
 		return ""
 	}
 	defer func() { _ = c.Close() }()
 	uid := uint32(os.Getuid()) //nolint:gosec // uids fit in uint32
 	reason, err := skipReason(c, uid)
 	if err != nil {
-		log.Printf("Session check skipped (logind query failed): %v", err)
+		log.Warn(fmt.Sprintf("Session check skipped (logind query failed): %v", err))
 		return ""
 	}
 	return reason

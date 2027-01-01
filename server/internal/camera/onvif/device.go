@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -46,7 +47,20 @@ type Device struct {
 	H264Profile                          func() string // Baseline, Main or High
 	Snapshot                             func() ([]byte, error)
 	Web                                  http.Handler // everything outside /onvif/, after signing in; may be nil
-	Logf                                 func(string, ...any)
+	Log                                  *slog.Logger
+
+	// The rest may be nil.
+	//
+	// OnRequest is told about each SOAP request that was answered: the
+	// service (device, media, events or other), the operation if it is one
+	// that was carried out, else "other", and the result (ok, fault or
+	// unauthorized).
+	OnRequest func(ctx context.Context, service, action, result string)
+	// OnAuthFailed is told about each sign-in that was wrong, by service
+	// (onvif or http), not about requests without one.
+	OnAuthFailed func(service string)
+	// Wrap wraps the HTTP handler that Serve uses.
+	Wrap func(http.Handler) http.Handler
 
 	now      func() time.Time
 	nonceKey [32]byte
@@ -78,7 +92,7 @@ func (d *Device) logOnce(kind, format string, a ...any) {
 	d.logged[kind] = msg
 	d.logMu.Unlock()
 	if !seen {
-		d.Logf("%s", msg)
+		d.Log.Warn(msg)
 	}
 }
 
@@ -93,8 +107,12 @@ func (d *Device) Listen(addr string) (net.Listener, error) {
 
 // Serve answers requests on l until ctx is done.
 func (d *Device) Serve(ctx context.Context, l net.Listener) error {
+	h := http.Handler(d)
+	if d.Wrap != nil {
+		h = d.Wrap(d)
+	}
 	srv := &http.Server{
-		Handler:           d,
+		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       20 * time.Second,
 		WriteTimeout:      maxPull + 20*time.Second,
@@ -133,6 +151,7 @@ func (d *Device) signedIn(w http.ResponseWriter, r *http.Request) bool {
 	ok, present := d.digestOK(r)
 	if !ok {
 		if present && !d.staleNonce(r) {
+			d.authFailed("http")
 			d.logOnce("auth", "refused a sign-in from %s", remoteIP(r))
 		}
 		d.challenge(w)
@@ -187,6 +206,9 @@ func (d *Device) serveSOAP(w http.ResponseWriter, r *http.Request) {
 	if r.Context().Err() != nil {
 		return // the client went away
 	}
+	if op != nil {
+		d.answered(r.Context(), op, err)
+	}
 	relatesTo := header.text("MessageID")
 	if err != nil {
 		var f *fault
@@ -205,6 +227,37 @@ func (d *Device) serveSOAP(w http.ResponseWriter, r *http.Request) {
 	writeEnvelope(w, http.StatusOK, action, relatesTo, body)
 }
 
+// answered tells OnRequest. The operation's name comes from the client, so it
+// is passed on only if it is one that was carried out.
+func (d *Device) answered(ctx context.Context, op *node, err error) {
+	if d.OnRequest == nil {
+		return
+	}
+	service, known := map[string]string{nsDevice: "device", nsMedia: "media", nsEvents: "events", nsWSNT: "events"}[op.XMLName.Space]
+	action, result := op.XMLName.Local, "ok"
+	if !known {
+		service, action = "other", "other"
+	}
+	if err != nil {
+		result = "fault"
+		var f *fault
+		if errors.As(err, &f) {
+			if f.challenge {
+				action, result = "other", "unauthorized"
+			} else if len(f.subcodes) > 0 && f.subcodes[0] == "ter:ActionNotSupported" {
+				action = "other"
+			}
+		}
+	}
+	d.OnRequest(ctx, service, action, result)
+}
+
+func (d *Device) authFailed(service string) {
+	if d.OnAuthFailed != nil {
+		d.OnAuthFailed(service)
+	}
+}
+
 func (d *Device) authorize(header *node, c *call) error {
 	if open[c.op.XMLName.Space+" "+c.op.XMLName.Local] {
 		return nil
@@ -213,6 +266,9 @@ func (d *Device) authorize(header *node, c *call) error {
 	dig, hasDig := d.digestOK(c.req)
 	if tok || dig {
 		return nil
+	}
+	if hasTok || hasDig && !d.staleNonce(c.req) {
+		d.authFailed("onvif")
 	}
 	if hasTok || hasDig {
 		d.logOnce("auth", "ONVIF: refused a sign-in from %s", remoteIP(c.req))

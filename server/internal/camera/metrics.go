@@ -2,6 +2,8 @@ package camera
 
 import (
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -161,16 +163,16 @@ const (
 // keeps such a record that can be read without its own libraries.
 type visitors struct {
 	path  string // "": not saved
-	logf  func(string, ...any)
+	log   *slog.Logger
 	list  []visit
 	saved time.Time
 }
 
-func loadVisitors(path string, logf func(string, ...any)) *visitors {
-	v := &visitors{path: path, logf: logf}
+func loadVisitors(path string, log *slog.Logger) *visitors {
+	v := &visitors{path: path, log: log}
 	if b, err := os.ReadFile(path); err == nil { //nolint:gosec // our own file
 		if err := json.Unmarshal(b, &v.list); err != nil {
-			logf("recent users: %v", err)
+			log.Warn(fmt.Sprintf("recent users: %v", err))
 			v.list = nil
 		}
 	}
@@ -202,6 +204,6 @@ func (v *visitors) seen(user string, now time.Time) {
 		}
 	}
 	if err != nil {
-		v.logf("recent users: %v", err)
+		v.log.Warn(fmt.Sprintf("recent users: %v", err))
 	}
 }

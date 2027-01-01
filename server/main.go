@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -20,6 +19,7 @@ import (
 	"github.com/godbus/dbus/v5"
 
 	"snoopy/internal/camera/frames"
+	"snoopy/internal/telemetry"
 )
 
 const (
@@ -79,20 +79,25 @@ func realMain() int {
 		return 0
 	}
 	if err != nil {
-		log.Printf("%v", err)
+		stderrLog.Print(err)
 		return 2
 	}
 	if res.showVersion {
 		fmt.Printf("snoopy %s (commit %s, built %s)\n", buildVersion(), commit, date)
 		return 0
 	}
+	if res.managed {
+		res.ignored = append(res.ignored, useManagedEnv(res.telemetry)...)
+	}
+	in, stopTelemetry := startTelemetry()
+	defer stopTelemetry() // on every way out from here; it takes a moment at most
 	for _, w := range res.warnings {
-		log.Printf("WARNING: %s", w)
+		in.log.Warn("WARNING: "+w, telemetry.AlsoLocal)
 	}
 	if res.managed {
-		log.Printf("Managed mode: configuration from %s only (environment and flags ignored)", managedConfigPath)
+		in.log.Info(fmt.Sprintf("Managed mode: configuration from %s only (environment and flags ignored)", managedConfigPath), telemetry.AlsoLocal)
 		if len(res.ignored) > 0 {
-			log.Printf("Managed mode: ignored user-supplied settings: %s", strings.Join(res.ignored, ", "))
+			in.log.Warn("Managed mode: ignored user-supplied settings: "+strings.Join(res.ignored, ", "), telemetry.AlsoLocal)
 		}
 	}
 
@@ -101,16 +106,16 @@ func realMain() int {
 	// for a user who has only text sessions (#22). Exit 0 there (before
 	// recording starts) so Restart=on-failure leaves the unit
 	// inactive.
-	if reason := notRecordableSession(); reason != "" {
-		log.Print(reason)
+	if reason := notRecordableSession(in.log); reason != "" {
+		in.log.Info(reason)
 		return 0
 	}
 
-	err = run(res.opts)
+	err = run(res.opts, in)
 	if err != nil {
-		log.Printf("ERROR: %v", err)
+		in.log.Error("ERROR: "+err.Error(), telemetry.AlsoLocal)
 		if errors.Is(err, errConnectionLost) {
-			log.Printf("Exiting with error code 1 for systemd restart")
+			in.log.Error("Exiting with error code 1 for systemd restart", telemetry.AlsoLocal)
 		}
 		return 1
 	}
@@ -134,8 +139,8 @@ type options struct {
 // something they would have to share: it listens on no port and no socket, and
 // writes only to its own user's directory. What has to exist once per machine
 // belongs to a host service such as snoopy-camera.
-func run(o options) error {
-	log.Printf("snoopy %s starting", buildVersion())
+func run(o options, in *instruments) error {
+	in.log.Info(fmt.Sprintf("snoopy %s starting", buildVersion()))
 
 	ctx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignals()
@@ -161,22 +166,22 @@ func run(o options) error {
 	// resume as soon as the shell allows it. Without them the loop still
 	// recovers through stall detection and the segment timer.
 	var events sessionEvents
-	if ev, err := newDBusSessionEvents(ctx); err != nil {
-		log.Printf("Warning: session events unavailable, relying on stall detection: %v", err)
+	if ev, err := newDBusSessionEvents(ctx, in.log); err != nil {
+		in.log.Warn(fmt.Sprintf("Warning: session events unavailable, relying on stall detection: %v", err))
 	} else {
 		events = ev
 	}
 
-	if err := record(ctx, o, events, clientA, clientB); err != nil {
+	if err := record(ctx, o, in, events, clientA, clientB); err != nil {
 		return err
 	}
-	log.Printf("Shutdown complete")
+	in.log.Info("Shutdown complete")
 	return nil
 }
 
 // record records through a and b until ctx is done, and meanwhile offers the
 // live picture to snoopy-camera.
-func record(ctx context.Context, o options, events sessionEvents, a, b screencaster) error {
+func record(ctx context.Context, o options, in *instruments, events sessionEvents, a, b screencaster) error {
 	home, homeErr := os.UserHomeDir()
 	if o.outDir == "" {
 		if homeErr != nil {
@@ -199,31 +204,32 @@ func record(ctx context.Context, o options, events sessionEvents, a, b screencas
 		recording currentRecording
 	)
 	if !o.keepRecordings && o.cameraSocket != "" {
-		c := &cleaner{dir: o.outDir, covers: saved.Covers, logf: log.Printf}
+		c := &cleaner{dir: o.outDir, covers: saved.Covers, log: in.log}
 		c.sweep(time.Now(), false) // what is there already is not ours to delete
 		helpers.Go(func() { c.Run(ctx, 5*time.Second) })
 		defer func() { c.sweep(time.Now(), true) }() // after the helpers have ended
 	}
 	defer func() { cancel(); helpers.Wait() }()
 	if homeErr == nil {
-		helpers.Go(func() { removeOldPictures(ctx, oldPicturesDir(home), o.outDir, log.Printf) })
+		helpers.Go(func() { removeOldPictures(ctx, oldPicturesDir(home), o.outDir, in.log) })
 	}
 
 	// The recording is decoded only for snoopy-camera.
 	if o.cameraSocket == "" {
-		log.Printf("Recording only: no live picture, because %s is none", envName("camera-socket"))
+		in.log.Info(fmt.Sprintf("Recording only: no live picture, because %s is none", envName("camera-socket")))
 	} else if ffmpeg, err := exec.LookPath("ffmpeg"); err != nil {
-		log.Printf("Warning: ffmpeg not found in PATH: recording, but snoopy-camera gets no live picture. Install ffmpeg to change that")
+		in.log.Warn("Warning: ffmpeg not found in PATH: recording, but snoopy-camera gets no live picture. Install ffmpeg to change that")
 	} else {
 		helpers.Go(func() {
-			feedCamera(ctx, ffmpeg, o.cameraSocket, recording.Path, locked.Load, func() { saved.Mark(time.Now()) })
+			feedCamera(ctx, in, ffmpeg, o.cameraSocket, recording.Path, locked.Load, func() { saved.Mark(time.Now()) })
 		})
 	}
 
-	log.Printf("Starting screencast loop: out=%s segment=%s", o.outDir, o.segment)
-	log.Printf("DBus health check enabled: interval=%s", o.healthCheck)
+	in.log.Info(fmt.Sprintf("Starting screencast loop: segment=%s", o.segment),
+		telemetry.LocalText("Starting screencast loop: out=%s segment=%s", o.outDir, o.segment))
+	in.log.Info(fmt.Sprintf("DBus health check enabled: interval=%s", o.healthCheck))
 	if o.stallTimeout > 0 {
-		log.Printf("Stall detection enabled: timeout=%s", o.stallTimeout)
+		in.log.Info(fmt.Sprintf("Stall detection enabled: timeout=%s", o.stallTimeout))
 	}
 	return recordLoop(ctx, loopConfig{
 		template:     filepath.Join(o.outDir, o.fileTemplate),
@@ -236,25 +242,30 @@ func record(ctx context.Context, o options, events sessionEvents, a, b screencas
 		events:       events,
 		onLocked:     locked.Store,
 		onRecording:  recording.Set,
+		in:           in,
 	}, a, b)
 }
 
 // feedCamera decodes the recording in progress and sends its newest picture
 // to snoopy-camera until ctx is done.
-func feedCamera(ctx context.Context, ffmpeg, socket string, recording func() string, locked func() bool, onSaved func()) {
+func feedCamera(ctx context.Context, in *instruments, ffmpeg, socket string, recording func() string, locked func() bool, onSaved func()) {
 	follower := &frameFollower{
 		ffmpeg: ffmpeg, every: time.Second, poll: time.Second,
-		logf: log.Printf, current: recording,
+		in: in, current: recording,
 	}
+	feed := &feedState{lastFrame: follower.LastFrame}
+	in.feed.Store(feed)
 	sender := frames.Sender{
 		Socket: socket, Latest: follower.Latest,
-		Every: 500 * time.Millisecond, Retry: 5 * time.Second, Logf: log.Printf, OnSaved: onSaved,
+		Every: 500 * time.Millisecond, Retry: 5 * time.Second, Log: in.log, OnSaved: onSaved,
+		OnConnected: feed.connected.Store,
 	}
 	monitor := &staleMonitor{
 		after:   staleAfter,
 		frame:   follower.LastFrame,
 		current: recording,
-		stat:    os.Stat, locked: locked, logf: log.Printf,
+		stat:    os.Stat, locked: locked, log: in.log,
+		onStale: feed.stale.Store,
 	}
 	var wg sync.WaitGroup
 	wg.Go(func() { follower.Run(ctx) })

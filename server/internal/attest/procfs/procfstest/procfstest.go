@@ -95,10 +95,16 @@ func (tr *Tree) AddFD(pid int, f OpenFile) {
 	tr.write(ps+"/fdinfo/"+n, fmt.Sprintf("pos:\t0\nflags:\t0%o\nmnt_id:\t1\n", f.Flags))
 }
 
-// Remove deletes /proc/<pid>.
+// Remove deletes /proc/<pid>, at once like the kernel: a check that runs
+// meanwhile must not see half of a process.
 func (tr *Tree) Remove(pid int) {
 	tr.t.Helper()
-	if err := os.RemoveAll(filepath.Join(tr.Root, strconv.Itoa(pid))); err != nil {
+	dir := filepath.Join(tr.Root, strconv.Itoa(pid))
+	gone := filepath.Join(tr.Root, "gone-"+strconv.Itoa(pid))
+	if err := os.Rename(dir, gone); err != nil && !os.IsNotExist(err) {
+		tr.t.Fatal(err)
+	}
+	if err := os.RemoveAll(gone); err != nil {
 		tr.t.Fatal(err)
 	}
 }

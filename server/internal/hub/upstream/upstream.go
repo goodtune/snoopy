@@ -12,11 +12,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 
 	"snoopy/internal/hub/registry"
 )
@@ -81,10 +87,15 @@ type Manager struct {
 	MinBackoff, MaxBackoff time.Duration
 	// OnDrop is called (if set) when a service's stream fails or ends.
 	OnDrop func(id string)
+	// OnReconnect, if set, is called each time a stream that failed or ended
+	// is requested again.
+	OnReconnect func()
+	// Tracer records connecting to a stream; nil means nobody asks.
+	Tracer trace.Tracer
 
 	lookup func(id string) (registry.Service, bool)
 	client *http.Client
-	logf   func(string, ...any)
+	log    *slog.Logger
 	now    func() time.Time
 
 	mu      sync.Mutex
@@ -94,10 +105,10 @@ type Manager struct {
 
 // New returns a manager that looks services up with lookup and talks to
 // them with client (which must not follow redirects; see
-// registry.NewHTTPClient). logf may be nil.
-func New(lookup func(string) (registry.Service, bool), client *http.Client, logf func(string, ...any)) *Manager {
-	if logf == nil {
-		logf = func(string, ...any) {}
+// registry.NewHTTPClient). log may be nil.
+func New(lookup func(string) (registry.Service, bool), client *http.Client, log *slog.Logger) *Manager {
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
 	}
 	return &Manager{
 		MaxFrameBytes: DefaultMaxFrameBytes,
@@ -105,7 +116,8 @@ func New(lookup func(string) (registry.Service, bool), client *http.Client, logf
 		MaxBackoff:    DefaultMaxBackoff,
 		lookup:        lookup,
 		client:        client,
-		logf:          logf,
+		log:           log,
+		Tracer:        noop.NewTracerProvider().Tracer(""),
 		now:           time.Now,
 		states:        map[string]*state{},
 		allSubs:       map[chan Frame]struct{}{},
@@ -349,7 +361,7 @@ func (m *Manager) loop(ctx context.Context, id string, st *state) {
 			backoff, quiet = m.MinBackoff, false
 		}
 		if err != nil && !quiet {
-			m.logf("Stream from %q (%s) failed: %v; retrying with backoff", svc.Name, svc.DialAddr(), err)
+			m.log.Warn(fmt.Sprintf("Stream from %q (%s) failed: %v; retrying with backoff", svc.Name, svc.DialAddr(), err), "desktop", svc.Name)
 			quiet = true
 		}
 		if m.OnDrop != nil {
@@ -366,25 +378,49 @@ func (m *Manager) loop(ctx context.Context, id string, st *state) {
 		if backoff > m.MaxBackoff {
 			backoff = m.MaxBackoff
 		}
+		if m.OnReconnect != nil {
+			m.OnReconnect()
+		}
 	}
+}
+
+// connect requests the stream. Its span, which the desktop's side of the
+// trace belongs to, is over once the stream is there: the stream itself may
+// last for days.
+func (m *Manager) connect(ctx context.Context, svc registry.Service) (resp *http.Response, err error) {
+	// By name, not by ID, which may contain the address.
+	sctx, span := m.Tracer.Start(ctx, "snoopy.hub.upstream.connect", trace.WithSpanKind(trace.SpanKindClient),
+		trace.WithAttributes(attribute.String("snoopy.hub.desktop", svc.Name)))
+	defer func() {
+		if err != nil {
+			span.SetStatus(codes.Error, err.Error())
+		}
+		span.End()
+	}()
+	req, err := http.NewRequestWithContext(sctx, http.MethodGet, svc.URL("/sse/image"), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err = m.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("status %s", resp.Status)
+	}
+	return resp, nil
 }
 
 // stream reads one SSE connection until it ends; got reports whether any
 // event arrived.
 func (m *Manager) stream(ctx context.Context, svc registry.Service, st *state) (got bool, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, svc.URL("/sse/image"), nil)
-	if err != nil {
-		return false, err
-	}
-	req.Header.Set("Accept", "text/event-stream")
-	resp, err := m.client.Do(req)
+	resp, err := m.connect(ctx, svc)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("status %s", resp.Status)
-	}
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 4096), maxSSELine)
 	var data []string
@@ -448,6 +484,20 @@ func (m *Manager) handle(ctx context.Context, svc registry.Service, st *state, d
 	m.publish(st, Frame{ID: svc.ID, File: file, Path: ImagePath(svc.ID, file), At: at})
 }
 
+// Cached returns image file of service id if it is the newest frame, which is
+// kept in memory.
+func (m *Manager) Cached(id, file string) ([]byte, bool) {
+	m.mu.Lock()
+	st := m.states[id]
+	m.mu.Unlock()
+	if st == nil {
+		return nil, false
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.jpeg, st.jpeg != nil && st.jpegFile == file
+}
+
 // Image returns image file of service id: from the cache when it is the
 // newest frame, else fetched from the desktop. file must already have
 // passed ValidImageName.
@@ -455,17 +505,8 @@ func (m *Manager) Image(ctx context.Context, id, file string) ([]byte, error) {
 	if !ValidImageName(file) {
 		return nil, ErrNotFound
 	}
-	m.mu.Lock()
-	st := m.states[id]
-	m.mu.Unlock()
-	if st != nil {
-		st.mu.Lock()
-		if st.jpegFile == file && st.jpeg != nil {
-			b := st.jpeg
-			st.mu.Unlock()
-			return b, nil
-		}
-		st.mu.Unlock()
+	if b, ok := m.Cached(id, file); ok {
+		return b, nil
 	}
 	svc, ok := m.lookup(id)
 	if !ok {

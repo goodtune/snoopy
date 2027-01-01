@@ -404,7 +404,7 @@ func follow(t *testing.T, path string, logf func(string, ...any)) *frameFollower
 }
 
 func newFollower(path string, logf func(string, ...any)) *frameFollower {
-	return &frameFollower{ffmpeg: "ffmpeg", every: time.Second, poll: 20 * time.Millisecond, logf: logf, current: func() string { return path }}
+	return &frameFollower{ffmpeg: "ffmpeg", every: time.Second, poll: 20 * time.Millisecond, in: logTo(logf), current: func() string { return path }}
 }
 
 func runFollower(t *testing.T, f *frameFollower) {

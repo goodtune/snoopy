@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"strings"
 	"time"
@@ -59,8 +60,8 @@ type avahiBus interface {
 type Avahi struct {
 	// Type is the service type; empty means ServiceType.
 	Type string
-	// Logf logs resolve failures; nil discards them.
-	Logf func(string, ...any)
+	// Log gets resolve failures; nil discards them.
+	Log *slog.Logger
 
 	dial           func() (avahiBus, error)
 	ifName         func(index int) string
@@ -68,8 +69,8 @@ type Avahi struct {
 }
 
 // NewAvahi returns a browser using the system bus.
-func NewAvahi(logf func(string, ...any)) *Avahi {
-	return &Avahi{Logf: logf, dial: dialSystemBus, ifName: interfaceName, resolveTimeout: defaultResolveWait}
+func NewAvahi(log *slog.Logger) *Avahi {
+	return &Avahi{Log: log, dial: dialSystemBus, ifName: interfaceName, resolveTimeout: defaultResolveWait}
 }
 
 func interfaceName(index int) string {
@@ -124,12 +125,12 @@ func (a *Avahi) Browse(ctx context.Context, emit func(Event)) error {
 				continue // removed or re-announced meanwhile
 			}
 			if res.err != nil {
-				a.logf("Avahi: cannot resolve %q: %v", res.key.Name, res.err)
+				a.warn("Avahi: cannot resolve %q: %v", res.key.Name, res.err)
 				continue
 			}
 			s, ok := a.sighting(res.key, res.r)
 			if !ok {
-				a.logf("Avahi: ignoring %q: unusable address or port", res.key.Name)
+				a.warn("Avahi: ignoring %q: unusable address or port", res.key.Name)
 				continue
 			}
 			reported[res.key] = true
@@ -189,9 +190,9 @@ func (a *Avahi) Browse(ctx context.Context, emit func(Event)) error {
 	}
 }
 
-func (a *Avahi) logf(format string, args ...any) {
-	if a.Logf != nil {
-		a.Logf(format, args...)
+func (a *Avahi) warn(format string, args ...any) {
+	if a.Log != nil {
+		a.Log.Warn(fmt.Sprintf(format, args...))
 	}
 }
 

@@ -1,9 +1,25 @@
 package main
 
 import (
+	"bytes"
 	"runtime/debug"
 	"testing"
+
+	"snoopy/internal/telemetry/telemetrytest"
 )
+
+// With telemetry, stderr has why the camera ended, and next to nothing else.
+func TestFatalErrorIsLoggedTwice(t *testing.T) {
+	c := telemetrytest.NewLogReceiver(t)
+	t.Setenv("PATH", t.TempDir())
+	env := map[string]string{"SNOOPY_CAMERA_USER": "viewer", "SNOOPY_CAMERA_PASSWORD": "test-password"}
+	var out, errOut bytes.Buffer
+	rc := realMain([]string{"-addr", "127.0.0.1"}, func(k string) (string, bool) { v, ok := env[k]; return v, ok }, &out, &errOut)
+	if rc != 1 {
+		t.Errorf("rc = %d", rc)
+	}
+	c.WantFatal(t, errOut.String(), " starting", "ffmpeg")
+}
 
 func TestVersionFrom(t *testing.T) {
 	const (

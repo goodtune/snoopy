@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"os"
 	"os/exec"
@@ -39,7 +40,7 @@ type FrameChecker struct {
 	FFmpeg   string
 	User     string
 	Interval time.Duration
-	Logf     func(format string, args ...any)
+	Log      *slog.Logger
 	// LookPath and run are replaceable in tests.
 	LookPath func(string) (string, error)
 
@@ -77,8 +78,8 @@ func (f *FrameChecker) Run(ctx context.Context, now time.Time, segment string) {
 	}
 	bin, err := lookPath(f.FFmpeg)
 	if err != nil {
-		if !f.missingOnce && f.Logf != nil {
-			f.Logf("frame check: %s not found; skipping frame checks (%v)", f.FFmpeg, err)
+		if !f.missingOnce && f.Log != nil {
+			f.Log.Warn(fmt.Sprintf("frame check: %s not found; skipping frame checks (%v)", f.FFmpeg, err))
 		}
 		f.missingOnce = true
 		f.failures = 0

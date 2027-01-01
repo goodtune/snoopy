@@ -122,7 +122,11 @@ SHA-256 over the DER `SubjectPublicKeyInfo` of the certificate: the HPKP /
 OpenSSL: `openssl x509 -in cert.pem -pubkey -noout | openssl pkey -pubin
 -outform der | openssl dgst -sha256 -binary | base64`.
 
-**Request.** `Content-Type: application/json`, body:
+**Request.** `Content-Type: application/json`. If the attestor sends
+[telemetry](telemetry.md), the request also has a W3C `traceparent` header. It
+is optional and informational: KProxy may continue the trace, and must not
+refuse a heartbeat or decide anything because of the header, its absence or its
+content. Body:
 
 ```json
 {"v":1,"device_id":"kids-desk","state":"recording","reasons":[],"seq":123,
@@ -211,7 +215,9 @@ Revoking a device: remove its pin in KProxy. Rotating the key:
 - `/run/snoopy-attest/state.json` holds the service's latest evaluation and
   the last heartbeat result (`heartbeat.ok`, `status`, `error`, `seq`).
 - `journalctl -u snoopy-attest` logs state changes and heartbeat problems;
-  `journalctl --user -u snoopy` (as the user) the recorder's.
+  `journalctl --user -u snoopy` (as the user) the recorder's. With
+  [telemetry](telemetry.md#where-the-logs-are) on, both are in your log backend
+  instead.
 - `heartbeat.status` 403: the pin is not registered in KProxy (compare with
   `snoopy-attest pin`).
 

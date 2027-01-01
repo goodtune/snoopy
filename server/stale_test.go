@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"snoopy/internal/telemetry"
 )
 
 // staleRig drives a staleMonitor with a fake clock, file and follower.
@@ -28,7 +30,7 @@ func newStaleRig() *staleRig {
 		current: func() string { return r.path },
 		stat:    func(string) (os.FileInfo, error) { return fakeInfo{size: r.size}, nil },
 		locked:  func() bool { return r.locked },
-		logf:    func(f string, a ...any) { r.log = append(r.log, fmt.Sprintf(f, a...)) },
+		log:     telemetry.Logf(func(f string, a ...any) { r.log = append(r.log, fmt.Sprintf(f, a...)) }),
 	}
 	return r
 }

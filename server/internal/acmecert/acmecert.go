@@ -20,6 +20,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -58,8 +59,8 @@ type Config struct {
 	Email string
 	// Dir holds the account key, certificate and key (created 0700).
 	Dir string
-	// Logf logs one line (required).
-	Logf func(string, ...any)
+	// Log is required.
+	Log *slog.Logger
 	// HTTPClient talks to the ACME server; nil means http.DefaultClient
 	// (the system trust store must then trust the server's certificate).
 	HTTPClient *http.Client
@@ -79,8 +80,8 @@ type Issuer struct {
 // that is unexpired and covers every domain. It does not contact the ACME
 // server: call Run for that.
 func New(cfg Config) (*Issuer, error) {
-	if cfg.DirectoryURL == "" || len(cfg.Domains) == 0 || cfg.Dir == "" || cfg.Logf == nil {
-		return nil, errors.New("acmecert: DirectoryURL, Domains, Dir and Logf are required")
+	if cfg.DirectoryURL == "" || len(cfg.Domains) == 0 || cfg.Dir == "" || cfg.Log == nil {
+		return nil, errors.New("acmecert: DirectoryURL, Domains, Dir and Log are required")
 	}
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, err
@@ -156,8 +157,8 @@ func (i *Issuer) Run(ctx context.Context, onUpdate func(*tls.Certificate)) {
 			wait = time.Until(RenewAt(c.Leaf))
 		}
 		if wait > 0 {
-			i.cfg.Logf("ACME certificate for %s valid until %s, renewing at %s",
-				strings.Join(i.cfg.Domains, ", "), i.Certificate().Leaf.NotAfter.Format(time.RFC3339), time.Now().Add(wait).Format(time.RFC3339))
+			i.cfg.Log.Info(fmt.Sprintf("ACME certificate for %s valid until %s, renewing at %s",
+				strings.Join(i.cfg.Domains, ", "), i.Certificate().Leaf.NotAfter.Format(time.RFC3339), time.Now().Add(wait).Format(time.RFC3339)))
 			if !sleep(ctx, wait) {
 				return
 			}
@@ -169,7 +170,7 @@ func (i *Issuer) Run(ctx context.Context, onUpdate func(*tls.Certificate)) {
 			return
 		}
 		if err != nil {
-			i.cfg.Logf("ACME certificate request to %s failed, retrying in %s: %v", i.cfg.DirectoryURL, retry, err)
+			i.cfg.Log.Warn(fmt.Sprintf("ACME certificate request to %s failed, retrying in %s: %v", i.cfg.DirectoryURL, retry, err))
 			if !sleep(ctx, retry) {
 				return
 			}
@@ -177,8 +178,8 @@ func (i *Issuer) Run(ctx context.Context, onUpdate func(*tls.Certificate)) {
 			continue
 		}
 		retry = minRetry
-		i.cfg.Logf("ACME certificate issued for %s by %q, valid until %s",
-			strings.Join(i.cfg.Domains, ", "), c.Leaf.Issuer.CommonName, c.Leaf.NotAfter.Format(time.RFC3339))
+		i.cfg.Log.Info(fmt.Sprintf("ACME certificate issued for %s by %q, valid until %s",
+			strings.Join(i.cfg.Domains, ", "), c.Leaf.Issuer.CommonName, c.Leaf.NotAfter.Format(time.RFC3339)))
 		if onUpdate != nil {
 			onUpdate(c)
 		}

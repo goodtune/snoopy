@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"os"
 	"time"
 )
@@ -30,7 +32,8 @@ type staleMonitor struct {
 	current func() string
 	stat    func(string) (os.FileInfo, error)
 	locked  func() bool
-	logf    func(string, ...any)
+	log     *slog.Logger
+	onStale func(bool) // told when stale changes; nil means nobody asks
 
 	started   time.Time // first check
 	lastSeq   uint64
@@ -72,7 +75,8 @@ func (m *staleMonitor) check(now time.Time) {
 	grew := m.grew()
 	if seq, at := m.frame(); seq != m.lastSeq {
 		if m.stale {
-			m.logf("Live view: new frames again after %s", at.Sub(m.since()).Round(time.Second))
+			m.log.Info(fmt.Sprintf("Live view: new frames again after %s", at.Sub(m.since()).Round(time.Second)))
+			m.tell(false)
 		}
 		m.lastSeq, m.lastFrame = seq, at
 		m.stale, m.growing = false, time.Time{}
@@ -96,8 +100,15 @@ func (m *staleMonitor) check(now time.Time) {
 		return
 	}
 	m.stale = true
-	m.logf("WARNING: live view is stale: no new frame for %s although the recording is growing (snoopy-camera gets no new picture)",
-		now.Sub(m.since()).Round(time.Second))
+	m.log.Warn(fmt.Sprintf("WARNING: live view is stale: no new frame for %s although the recording is growing (snoopy-camera gets no new picture)",
+		now.Sub(m.since()).Round(time.Second)), recordingAttr(m.path))
+	m.tell(true)
+}
+
+func (m *staleMonitor) tell(stale bool) {
+	if m.onStale != nil {
+		m.onStale(stale)
+	}
 }
 
 // grew reports whether the recording changed since the last call.

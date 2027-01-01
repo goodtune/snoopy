@@ -74,3 +74,14 @@
 # Where the recorder sends its pictures. If you change it, change
 # SNOOPY_CAMERA_SOCKET in the recorder's settings too: it is the same name.
 #SNOOPY_CAMERA_SOCKET=/run/snoopy-camera/frames.sock
+
+# Telemetry (optional; see /usr/share/doc/snoopy/telemetry.md): metrics, logs
+# and traces for an OpenTelemetry collector, for example Grafana Alloy on this
+# computer. Off until an endpoint is set. Other standard OTEL_* variables work
+# too; only OTLP over HTTP is supported.
+# With an endpoint, logs go to the collector INSTEAD OF the journal, which then
+# has only start-up, fatal errors and what cannot be delivered. To keep logs in
+# the journal and send metrics and traces only: OTEL_LOGS_EXPORTER=none
+#OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+#OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=home
+#OTEL_LOGS_EXPORTER=none

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"snoopy/internal/attest/logind"
 	"snoopy/internal/attest/pki"
 	"snoopy/internal/attest/procfs"
+	"snoopy/internal/telemetry"
 )
 
 // StateFileName is written inside RuntimeDir.
@@ -29,7 +31,8 @@ type Service struct {
 	Frame    *FrameChecker     // nil when FRAME_CHECK is off
 	Sender   *heartbeat.Sender // nil when URL is empty
 	Now      func() time.Time
-	Logf     func(format string, args ...any)
+	Log      *slog.Logger
+	in       *instruments
 	Version  string
 	DeviceID string
 
@@ -49,6 +52,13 @@ type StateFile struct {
 
 // Evaluate runs every check once and returns the resulting evaluation.
 func (s *Service) Evaluate(ctx context.Context) *Evaluation {
+	began := time.Now()
+	ev := s.evaluate(ctx)
+	s.in.evaluated(ctx, began, ev)
+	return ev
+}
+
+func (s *Service) evaluate(ctx context.Context) *Evaluation {
 	now := s.Now()
 	raw := s.Checker.run()
 	if s.Frame == nil {
@@ -85,6 +95,8 @@ func (s *Service) report(ev *Evaluation) heartbeat.Report {
 // step evaluates, logs state changes, notifies the sender and writes the
 // state file.
 func (s *Service) step(ctx context.Context) {
+	ctx, span := s.in.tracer.Start(ctx, "snoopy.attest.evaluate")
+	defer span.End()
 	ev := s.Evaluate(ctx)
 	s.mu.Lock()
 	prev := s.last
@@ -95,7 +107,15 @@ func (s *Service) step(ctx context.Context) {
 		if prev != nil {
 			from = string(prev.State)
 		}
-		s.Logf("state %s -> %s %v", from, ev.State, ev.Reasons)
+		level := slog.LevelInfo
+		if ev.State == StateAbsent || ev.State == StateDegraded {
+			level = slog.LevelWarn
+		}
+		var session string
+		if ev.Session != nil {
+			session = ev.Session.ID
+		}
+		s.Log.Log(ctx, level, fmt.Sprintf("state %s -> %s %v", from, ev.State, ev.Reasons), "state", string(ev.State), "session", session)
 	}
 	if s.Sender != nil {
 		s.Sender.Update(s.report(ev))
@@ -118,7 +138,7 @@ func (s *Service) writeState() {
 	}
 	doc := StateFile{Evaluation: *s.last, DeviceID: s.DeviceID, AttestorVersion: s.Version, URL: s.Cfg.URL, Heartbeat: s.lastHB}
 	if err := writeJSONAtomic(filepath.Join(s.Cfg.RuntimeDir, StateFileName), doc); err != nil {
-		s.Logf("write state file: %v", err)
+		s.Log.Warn(fmt.Sprintf("write state file: %v", err))
 	}
 }
 
@@ -176,7 +196,7 @@ func (s *Service) Loop(ctx context.Context, events <-chan logind.Event) error {
 				return errors.New("lost connection to systemd-logind")
 			}
 			if ev == logind.EventResume {
-				s.Logf("resumed from sleep; re-evaluating")
+				s.Log.Info("resumed from sleep; re-evaluating")
 				s.Eval.StartGrace(s.Now())
 			}
 		}
@@ -194,7 +214,7 @@ type Deps struct {
 	Proc       procfs.FS
 	TrustedUID uint32
 	Now        func() time.Time
-	Logf       func(format string, args ...any)
+	Telemetry  *telemetry.Telemetry
 }
 
 // NewChecker builds a Checker from cfg and deps.
@@ -205,20 +225,22 @@ func NewChecker(cfg *Config, d Deps) *Checker {
 // NewService builds a Service. When cfg.URL is set it loads the device key
 // and prepares the heartbeat sender.
 func NewService(cfg *Config, version string, d Deps) (*Service, error) {
+	log := d.Telemetry.Log
 	s := &Service{
+		in:       newInstruments(d.Telemetry),
 		Cfg:      cfg,
 		Checker:  NewChecker(cfg, d),
 		Eval:     Evaluator{Grace: cfg.StartupGrace},
 		Now:      d.Now,
-		Logf:     d.Logf,
+		Log:      log,
 		Version:  version,
 		DeviceID: cfg.DeviceID,
 	}
 	if cfg.FrameCheck {
-		s.Frame = &FrameChecker{FFmpeg: cfg.FFmpeg, User: cfg.FrameUser, Interval: cfg.FrameInterval, Logf: d.Logf}
+		s.Frame = &FrameChecker{FFmpeg: cfg.FFmpeg, User: cfg.FrameUser, Interval: cfg.FrameInterval, Log: log}
 	}
 	if cfg.URL == "" {
-		d.Logf("%sURL is empty: evaluating and writing %s only, no heartbeats", EnvPrefix, filepath.Join(cfg.RuntimeDir, StateFileName))
+		log.Info(fmt.Sprintf("%sURL is empty: evaluating and writing %s only, no heartbeats", EnvPrefix, filepath.Join(cfg.RuntimeDir, StateFileName)))
 		return s, nil
 	}
 	kp, err := pki.LoadKeyPair(cfg.StateDir)
@@ -237,16 +259,18 @@ func NewService(cfg *Config, version string, d Deps) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("uptime: %w", err)
 	}
+	client := heartbeat.NewHTTPClient(tlsCfg, 10*time.Second)
+	client.Transport = d.Telemetry.Transport(client.Transport, nil)
 	s.Sender = heartbeat.New(heartbeat.Config{
 		URL:             cfg.URL,
-		Client:          heartbeat.NewHTTPClient(tlsCfg, 10*time.Second),
+		Client:          client,
 		DeviceID:        cfg.DeviceID,
 		BootID:          bootID,
 		AttestorVersion: version,
 		FirstSeq:        heartbeat.SeqBase(up),
 		Interval:        cfg.HeartbeatInterval,
 		Now:             d.Now,
-		Logf:            d.Logf,
+		Telemetry:       d.Telemetry,
 		OnResult:        s.recordHeartbeat,
 	})
 	return s, nil
@@ -262,6 +286,6 @@ func Run(ctx context.Context, cfg *Config, version string, d Deps) error {
 	if err != nil {
 		return fmt.Errorf("subscribe to logind signals: %w", err)
 	}
-	d.Logf("snoopy-attest %s watching %s (uid %d) on %s, device %q", version, cfg.User, cfg.UID, cfg.Seat, cfg.DeviceID)
+	d.Telemetry.Log.Info(fmt.Sprintf("snoopy-attest %s watching %s (uid %d) on %s, device %q", version, cfg.User, cfg.UID, cfg.Seat, cfg.DeviceID))
 	return s.Loop(ctx, events)
 }

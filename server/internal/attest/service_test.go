@@ -22,6 +22,7 @@ import (
 	"snoopy/internal/attest/logind"
 	"snoopy/internal/attest/pki"
 	"snoopy/internal/attest/procfs"
+	"snoopy/internal/telemetry"
 )
 
 type logBuf struct {
@@ -81,7 +82,7 @@ func (e *env) deps(l *logBuf) Deps {
 		Proc:       procfs.FS{Root: e.tr.Root},
 		TrustedUID: uint32(os.Getuid()), //nolint:gosec // test uid fits
 		Now:        time.Now,
-		Logf:       l.logf,
+		Telemetry:  telemetry.Nop(telemetry.Logf(l.logf)),
 	}
 }
 

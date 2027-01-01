@@ -18,14 +18,15 @@ const webEvery = 2 * time.Second
 type webAPI struct {
 	jpeg func() ([]byte, error)
 	now  func() time.Time
+	in   *instruments
 
 	mu    sync.Mutex
 	name  int64 // of the newest picture: when it was taken, in ms
 	taken map[int64][]byte
 }
 
-func newWebAPI(jpeg func() ([]byte, error)) *webAPI {
-	return &webAPI{jpeg: jpeg, now: time.Now, taken: map[int64][]byte{}}
+func newWebAPI(jpeg func() ([]byte, error), in *instruments) *webAPI {
+	return &webAPI{jpeg: jpeg, now: time.Now, in: in, taken: map[int64][]byte{}}
 }
 
 // newest returns the name of a picture that is at most webEvery old. It is
@@ -85,6 +86,7 @@ func (a *webAPI) events(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	rc := http.NewResponseController(w)
+	a.in.StreamOpened(r, "/sse/image")
 	t := time.NewTicker(webEvery)
 	defer t.Stop()
 	for {

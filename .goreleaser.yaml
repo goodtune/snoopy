@@ -99,6 +99,8 @@ archives:
         strip_parent: true
       - src: docs/camera.md
         strip_parent: true
+      - src: docs/telemetry.md
+        strip_parent: true
       - assets/snoopy-500.jpg
 
 # Linux packages (RPM and Debian)
@@ -199,6 +201,12 @@ nfpms:
       # Camera admin guide
       - src: docs/camera.md
         dst: /usr/share/doc/snoopy/camera.md
+        file_info:
+          mode: 0644
+
+      # Metrics, logs and traces
+      - src: docs/telemetry.md
+        dst: /usr/share/doc/snoopy/telemetry.md
         file_info:
           mode: 0644
 

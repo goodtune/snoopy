@@ -3,6 +3,7 @@ package camera
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"time"
 
@@ -47,7 +48,7 @@ func services(cfg Config, rtsp net.Addr, version string) []dnssdService {
 
 // advertise announces the services under one name until ctx is done. Without
 // Avahi it keeps trying: the hub and VLC can also be given the address.
-func advertise(ctx context.Context, name string, all []dnssdService, logf func(string, ...any)) {
+func advertise(ctx context.Context, name string, all []dnssdService, log *slog.Logger) {
 	last := ""
 	for n := 1; ; {
 		as := name
@@ -63,7 +64,7 @@ func advertise(ctx context.Context, name string, all []dnssdService, logf func(s
 			continue
 		}
 		if msg := err.Error(); msg != last {
-			logf("not announced on the local network (%s); trying again every minute", msg)
+			log.Warn(fmt.Sprintf("not announced on the local network (%s); trying again every minute", msg))
 			last = msg
 		}
 		select {

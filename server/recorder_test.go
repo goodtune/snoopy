@@ -137,7 +137,7 @@ func TestTwoRecordersShareNothing(t *testing.T) {
 		}
 		r.a, r.b, _ = newFakePair()
 		r.a.file = file
-		go func() { r.done <- record(ctx, res.opts, newFakeEvents(false), r.a, r.b) }()
+		go func() { r.done <- record(ctx, res.opts, stdLog(), newFakeEvents(false), r.a, r.b) }()
 		// It has read HOME once it records.
 		waitFor(t, 5*time.Second, fmt.Sprintf("recorder %d", i), func() bool { return totalStarts(r.a) == 1 })
 		both = append(both, r)
@@ -206,7 +206,7 @@ func TestRecordsWithoutCamera(t *testing.T) {
 			go func() {
 				done <- record(ctx, options{
 					outDir: dir, segment: time.Hour, healthCheck: time.Hour, cameraSocket: tt.socket, keepRecordings: true,
-				}, nil, a, b)
+				}, stdLog(), nil, a, b)
 			}()
 			ran := func() bool { _, err := os.Stat(ffmpeg + ".ran"); return err == nil }
 			waitFor(t, 5*time.Second, "recording", func() bool { return recordingCount(a) == 1 })

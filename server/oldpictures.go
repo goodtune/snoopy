@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,13 +30,13 @@ func isOldPicture(name string) bool {
 // removeOldPictures deletes the pictures that earlier versions left in dir,
 // and dir itself once it is empty, unless it is keep, where recordings go.
 // Anything else in it stays. Failing is not worth more than a line in the log.
-func removeOldPictures(ctx context.Context, dir, keep string, logf func(string, ...any)) {
+func removeOldPictures(ctx context.Context, dir, keep string, log *slog.Logger) {
 	n, size, err := deleteOldPictures(ctx, dir, keep)
 	if n > 0 {
-		logf("Removed %d old live-view pictures (%.1f MB) from %s", n, float64(size)/1e6, dir)
+		log.Info(fmt.Sprintf("Removed %d old live-view pictures (%.1f MB) from %s", n, float64(size)/1e6, dir))
 	}
 	if err != nil {
-		logf("Old live-view pictures in %s not removed: %v", dir, err)
+		log.Warn(fmt.Sprintf("Old live-view pictures in %s not removed: %v", dir, err))
 	}
 }
 

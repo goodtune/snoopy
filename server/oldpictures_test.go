@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"snoopy/internal/telemetry"
 )
 
 // oldPictures fills dir as an earlier version did, with n pictures and the
@@ -159,7 +161,7 @@ func TestRemoveOldPictures(t *testing.T) {
 			var lines []string
 			run := func() {
 				lines = nil
-				removeOldPictures(t.Context(), e.dir, keep, func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) })
+				removeOldPictures(t.Context(), e.dir, keep, telemetry.Logf(func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) }))
 			}
 			run()
 			if tt.log == "" && len(lines) > 0 || tt.log != "" && (len(lines) != 1 || !strings.Contains(lines[0], tt.log)) {
@@ -201,7 +203,7 @@ func TestRecorderRemovesOldPictures(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			done := make(chan error, 1)
-			go func() { done <- record(ctx, res.opts, nil, a, b) }()
+			go func() { done <- record(ctx, res.opts, stdLog(), nil, a, b) }()
 			waitFor(t, 5*time.Second, "recording", func() bool { return recordingCount(a) == 1 })
 			waitFor(t, 5*time.Second, "the pictures to go", func() bool { return gone(dir) })
 			cancel()

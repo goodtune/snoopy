@@ -91,7 +91,7 @@ starts and stops with your GNOME session (not on SSH or TTY logins).
 ```bash
 systemctl --user enable --now snoopy.service   # your user, now (not as root)
 sudo systemctl --global enable snoopy.service  # or every user, at next login
-journalctl --user -u snoopy.service -f         # logs
+journalctl --user -u snoopy.service -f         # logs (without telemetry)
 ```
 
 **Login screens.** A global enable also reaches the display manager's own
@@ -161,6 +161,12 @@ and the app does not work with 0.7.0 desktops, which ask for a sign-in: use
 
 Several people can now be logged in to one computer: each has a recorder, and
 none of them needs a port that another one has.
+
+Every component can now send metrics, logs and traces to an OpenTelemetry
+collector; see [Telemetry](#telemetry). It is off until you configure it. An
+`OTEL_EXPORTER_OTLP_ENDPOINT` that is already in a component's environment turns
+it on, and its logs then go to the collector instead of the journal. To keep
+them in the journal, set `OTEL_LOGS_EXPORTER=none`.
 
 ### How recording works
 
@@ -268,8 +274,9 @@ yourself (for example with a systemd timer or `find -mtime`).
 On a supervised desktop the per-user file and flags would let the user
 override the administrator. `SNOOPY_MANAGED=1` in `/etc/snoopy/snoopy.conf`
 makes that file final: Snoopy reads it itself and uses only its `SNOOPY_*`
-keys plus built-in defaults, ignoring `~/.config/snoopy/snoopy.conf`, other
-`SNOOPY_*` variables and flags (it logs the names it ignored). The file must
+and `OTEL_*` ([telemetry](#telemetry)) keys plus built-in defaults, ignoring
+`~/.config/snoopy/snoopy.conf`, other `SNOOPY_*` and `OTEL_*` variables and
+flags (it logs the names it ignored). The file must
 be owned by root and not group- or world-writable, or Snoopy warns and runs
 unmanaged; invalid values exit with status 2.
 
@@ -373,6 +380,28 @@ sudo systemctl enable --now snoopy-hub.service   # then open https://<host>/
 
 See [docs/hub.md](docs/hub.md) for configuration, TLS options, firewall
 ports, security notes and the hub's API.
+
+## Telemetry
+
+The recorder, `snoopy-camera`, `snoopy-hub` and `snoopy-attest` can send
+metrics, logs and traces to an OpenTelemetry collector such as Grafana Alloy:
+whether recording works and how fresh the picture is, what the camera shows,
+which desktops are online, what is attested. Off by default; to turn it on, add
+the collector's OTLP/HTTP address to the component's configuration file and
+restart it:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+```
+
+The component's logs then go to the collector **instead of the journal**, so look
+for them in your log backend, such as Loki. The journal keeps start-up, fatal
+errors and, while the collector is away, every line.
+
+A collector that is slow or away never affects a component, and neither
+pictures, passwords, network addresses nor directories are sent. See
+[docs/telemetry.md](docs/telemetry.md) for everything that is, for an Alloy
+configuration and for supervised desktops.
 
 ## Development
 

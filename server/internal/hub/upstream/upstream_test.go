@@ -10,6 +10,7 @@ import (
 
 	"snoopy/internal/hub/hubtest"
 	"snoopy/internal/hub/registry"
+	"snoopy/internal/telemetry"
 )
 
 func TestValidImageName(t *testing.T) {
@@ -44,7 +45,7 @@ func setup(t *testing.T, opts ...func(*Manager)) *env {
 	reg.AddStatic([]registry.StaticEntry{{Name: "alice", Host: host, Port: port}})
 	id := registry.ID("alice", host)
 	reg.ReportProbe(id, true)
-	m := New(reg.Get, registry.NewHTTPClient(time.Second, time.Second), t.Logf)
+	m := New(reg.Get, registry.NewHTTPClient(time.Second, time.Second), telemetry.Logf(t.Logf))
 	m.MinBackoff, m.MaxBackoff = 10*time.Millisecond, 50*time.Millisecond
 	for _, o := range opts {
 		o(m)

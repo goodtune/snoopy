@@ -15,13 +15,19 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 
 	"snoopy/internal/hub/registry"
 	"snoopy/internal/hub/upstream"
+	"snoopy/internal/telemetry"
 )
 
 //go:embed ui
@@ -41,6 +47,10 @@ type Options struct {
 	Heartbeat time.Duration
 	// WriteTimeout bounds every non-streaming response (default 60s).
 	WriteTimeout time.Duration
+	// Telemetry records the requests; nil means nobody asks.
+	Telemetry *telemetry.Telemetry
+	// Viewers counts the open event streams; may be nil.
+	Viewers *atomic.Int64
 }
 
 // ContentSecurityPolicy is sent with every response.
@@ -59,6 +69,12 @@ func New(o Options) http.Handler {
 	}
 	if o.WriteTimeout <= 0 {
 		o.WriteTimeout = 60 * time.Second
+	}
+	if o.Telemetry == nil {
+		o.Telemetry = telemetry.Nop(slog.New(slog.DiscardHandler))
+	}
+	if o.Viewers == nil {
+		o.Viewers = new(atomic.Int64)
 	}
 	h := &handler{Options: o, mux: http.NewServeMux()}
 	static, _ := fs.Sub(uiFS, "ui")
@@ -89,7 +105,34 @@ func New(o Options) http.Handler {
 	if o.User != "" && o.Password != "" {
 		next = basicAuth(o.User, o.Password, next)
 	}
-	return securityHeaders(o.HSTS, next)
+	return o.Telemetry.Handler(securityHeaders(o.HSTS, next), coverage)
+}
+
+// coverage says what is recorded about a request. Browsers fetch a picture for
+// every frame they show; almost all of them come from memory, so there is a
+// span only for one that is fetched from the desktop (see image).
+func coverage(r *http.Request) telemetry.Coverage {
+	switch p := r.URL.Path; {
+	case isStream(p), p == "/healthz":
+		return telemetry.None
+	case strings.HasPrefix(p, "/s/"):
+		return telemetry.MetricsOnly
+	}
+	return telemetry.Full
+}
+
+// watching counts an event stream, and records that it was opened, until the
+// returned function is called.
+func (h *handler) watching(r *http.Request, route string, attrs ...attribute.KeyValue) (done func()) {
+	h.Telemetry.StreamOpened(r, route, attrs...)
+	h.Viewers.Add(1)
+	return func() { h.Viewers.Add(-1) }
+}
+
+// desktop names a desktop; its ID may contain its address.
+func (h *handler) desktop(id string) attribute.KeyValue {
+	s, _ := h.Registry.Get(id)
+	return attribute.String("snoopy.hub.desktop", s.Name)
 }
 
 func isStream(path string) bool {
@@ -340,6 +383,7 @@ func (h *handler) apiEvents(w http.ResponseWriter, r *http.Request) {
 	defer cancelChanges()
 	frames, cancelFrames := h.Frames.SubscribeAll()
 	defer cancelFrames()
+	defer h.watching(r, "/api/events")()
 
 	s := startSSE(w)
 	if _, err := fmt.Fprint(w, "retry: 3000\n\n"); err != nil {
@@ -389,6 +433,7 @@ func (h *handler) serviceSSE(w http.ResponseWriter, r *http.Request) {
 	}
 	frames, cancel := h.Frames.Subscribe(id)
 	defer cancel()
+	defer h.watching(r, "/s/{id}/sse", h.desktop(id))()
 	s := startSSE(w)
 	if file, _, _ := h.Frames.Latest(id); file != "" {
 		if err := s.send("", upstream.ImagePath(id, file)); err != nil {
@@ -439,9 +484,11 @@ func (h *handler) serviceImage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) image(w http.ResponseWriter, r *http.Request, id, file string, latest bool) {
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
-	b, err := h.Frames.Image(ctx, id, file)
+	b, cached := h.Frames.Cached(id, file)
+	var err error
+	if !cached {
+		b, err = h.fetch(r, id, file)
+	}
 	switch {
 	case errors.Is(err, upstream.ErrNotFound):
 		http.NotFound(w, r)
@@ -457,6 +504,23 @@ func (h *handler) image(w http.ResponseWriter, r *http.Request, id, file string,
 		cache = "no-cache"
 	}
 	writeJPEG(w, b, cache)
+}
+
+// fetch gets a picture from the desktop, in a span of its own.
+func (h *handler) fetch(r *http.Request, id, file string) ([]byte, error) {
+	route := "/s/{id}/images/{file}"
+	if strings.HasSuffix(r.URL.Path, "/latest.jpg") {
+		route = "/s/{id}/latest.jpg"
+	}
+	ctx, span := h.Telemetry.StartRequest(r, route, h.desktop(id))
+	defer span.End()
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	b, err := h.Frames.Image(ctx, id, file)
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+	}
+	return b, err
 }
 
 // serviceLatest serves the newest frame the hub has seen for a service

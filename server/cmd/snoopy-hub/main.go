@@ -14,7 +14,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"os/signal"
 	"runtime/debug"
@@ -22,6 +21,7 @@ import (
 	"syscall"
 
 	"snoopy/internal/hub"
+	"snoopy/internal/telemetry"
 )
 
 // Build metadata, set at link time by GoReleaser via -X main.version=... etc.
@@ -61,18 +61,23 @@ func realMain(args []string, lookupEnv func(string) (string, bool), stdout, stde
 		return 0
 	}
 
-	logger := log.New(stderr, "", 0)
+	tel, stopTelemetry := telemetry.Setup(context.Background(), telemetry.Options{
+		Component: "hub", Version: buildVersion(),
+		Local: func(line string) { _, _ = fmt.Fprintln(stderr, line) },
+	})
+	defer stopTelemetry()
+	defer tel.CaptureStdLog()()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	defer signal.Stop(hup)
 
-	logger.Printf("snoopy-hub %s starting", buildVersion())
-	if err := hub.Run(ctx, cfg, hub.Options{Logf: logger.Printf, Hup: hup}); err != nil {
-		logger.Printf("snoopy-hub: %v", err)
+	tel.Log.Info(fmt.Sprintf("snoopy-hub %s starting", buildVersion()))
+	if err := hub.Run(ctx, cfg, hub.Options{Telemetry: tel, Hup: hup}); err != nil {
+		tel.Log.Error(fmt.Sprintf("snoopy-hub: %v", err), telemetry.AlsoLocal)
 		return 1
 	}
-	logger.Printf("snoopy-hub stopped")
+	tel.Log.Info("snoopy-hub stopped")
 	return 0
 }

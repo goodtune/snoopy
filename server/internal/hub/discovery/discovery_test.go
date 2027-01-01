@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+
+	"snoopy/internal/telemetry"
 )
 
 func TestParseTXT(t *testing.T) {
@@ -55,7 +57,7 @@ func TestSuperviseRetriesAndResets(t *testing.T) {
 			mu.Lock()
 			kinds = append(kinds, e.Kind)
 			mu.Unlock()
-		}, func(string, ...any) { mu.Lock(); logs++; mu.Unlock() }, time.Millisecond, 4*time.Millisecond)
+		}, telemetry.Logf(func(string, ...any) { mu.Lock(); logs++; mu.Unlock() }), time.Millisecond, 4*time.Millisecond)
 	}()
 	deadline := time.Now().Add(2 * time.Second)
 	for {

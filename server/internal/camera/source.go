@@ -32,8 +32,8 @@ type picture struct {
 // user. Which user may be shown is decided by the session on the screen,
 // not here.
 type source struct {
-	logf func(string, ...any)
-	now  func() time.Time
+	in  *instruments
+	now func() time.Time
 	// peerUID identifies the sender (SO_PEERCRED; replaceable in tests).
 	peerUID func(*net.UnixConn) (uint32, error)
 
@@ -45,11 +45,20 @@ type source struct {
 	seq     uint64
 }
 
-func newSource(logf func(string, ...any)) *source {
-	return &source{
-		logf: logf, now: time.Now, peerUID: peerUID,
+func newSource(in *instruments) *source {
+	s := &source{
+		in: in, now: time.Now, peerUID: peerUID,
 		latest: map[uint32]picture{}, senders: map[uint32]int{}, conns: map[*net.UnixConn]uint32{},
 	}
+	in.sources = s.count
+	return s
+}
+
+// count returns how many recorders are connected.
+func (s *source) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.total
 }
 
 // listenFrames opens the socket every local user may connect to.
@@ -141,12 +150,12 @@ func (s *source) receive(ctx context.Context, c *net.UnixConn, uid uint32) {
 		delete(s.conns, c)
 		s.mu.Unlock()
 	}()
-	s.logf("recorder of uid %d connected", uid)
+	s.in.log.Info(fmt.Sprintf("recorder of uid %d connected", uid), "uid", uid)
 	for {
 		b, err := frames.Read(c)
 		if err != nil {
 			if ctx.Err() == nil && !errors.Is(err, net.ErrClosed) {
-				s.logf("recorder of uid %d disconnected: %v", uid, err)
+				s.in.log.Info(fmt.Sprintf("recorder of uid %d disconnected: %v", uid, err), "uid", uid)
 			}
 			return
 		}
@@ -154,6 +163,7 @@ func (s *source) receive(ctx context.Context, c *net.UnixConn, uid uint32) {
 		s.seq++
 		s.latest[uid] = picture{jpeg: b, at: s.now(), seq: s.seq}
 		s.mu.Unlock()
+		s.in.framesReceived.Add(ctx, 1)
 	}
 }
 

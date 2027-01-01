@@ -24,6 +24,8 @@ duplicate README content here.
 | `server/oldpictures.go` | `removeOldPictures`: at startup, in the background, deletes the web page's pictures that versions before 0.7.0 left in `~/.cache/snoopy/images`; only names they used |
 | `server/events.go` | Session events (`sessionEvents`): lock/unlock, resume, screencast `Error`, from D-Bus signals |
 | `server/greeter.go` | Session check at startup: greeter-only or text-only (`tty`) sessions mean exit 0 (pure `greeterOnly`/`textOnly`/`skipReason` over `userSessionSource`, backed by `internal/attest/logind`) |
+| `server/instruments.go` | The recorder's log, metrics and telemetry setup (`startTelemetry`) |
+| `server/internal/telemetry` | OpenTelemetry for all four binaries: `Setup` (`OTEL_*` variables, OTLP/HTTP exporters), the slog handlers, `scrub`, the attribute allow list, HTTP helpers; `telemetrytest` records it in memory for tests |
 | `server/snoopy.service` | systemd **user** unit, installed to `/usr/lib/systemd/user/`; reads optional `EnvironmentFile`s `/etc/snoopy/snoopy.conf` and `%h/.config/snoopy/snoopy.conf` |
 | `server/snoopy.conf.example` | Commented `SNOOPY_*` settings; packaged to `/usr/share/doc/snoopy/` and at the tarball root |
 | `server/internal/envfile` | Parser for systemd `EnvironmentFile=` syntax, shared by the recorder (managed file) and the attestor (`attest.conf`, recorder config) |
@@ -52,6 +54,7 @@ duplicate README content here.
 | `docs/camera.md` | Camera guide (adopting in UniFi Protect, settings, firewall, security, troubleshooting); packaged to `/usr/share/doc/snoopy/` |
 | `docs/hub.md` | Hub guide (deployment, configuration table, TLS, firewall, security, API); packaged to `/usr/share/doc/snoopy/` |
 | `docs/attestation.md` | Attestor threat model, checks, states, **normative heartbeat protocol**, runbook; packaged to `/usr/share/doc/snoopy/` |
+| `docs/telemetry.md` | Every metric, span and log attribute, how to turn telemetry on, privacy; packaged to `/usr/share/doc/snoopy/` |
 | `scripts/` | nfpm post-install (prints how to enable; never enables) / pre-remove (global disable on erase) scripts |
 | `.goreleaser.yaml` | Release build (`dir: server`, builds `snoopy`, `snoopy-attest`, `snoopy-hub` and `snoopy-camera`): tar.gz, rpm, deb; changelog disabled |
 | `assets/` | Images, stored in Git LFS (CI checkouts use `lfs: true`) |
@@ -297,6 +300,35 @@ CI mirrors these commands; keep them passing locally before pushing.
   the `docs/hub.md` table. The password is applied after parsing so `-help`
   never shows it, and it must never be logged. The hub unit is never enabled
   by the package (`postinstall.sh` only `try-restart`s it).
+- **Telemetry**: all components log through `log/slog` and emit OpenTelemetry
+  metrics through `internal/telemetry`; never use package `log` or
+  `fmt.Fprint` for the log once a component runs. Pass the component's
+  `instruments` (or a `*slog.Logger`) down; there are no globals.
+  - New behaviour gets a metric, in the component's `instruments.go` and in
+    `docs/telemetry.md` (tested). Attributes have few, fixed values: never a
+    file, a frame, a user, a desktop or anything a client sent.
+  - Logs go to OpenTelemetry when it is configured; stderr (the journal) is the
+    fallback. Nothing is logged to both, except for what an operator must find
+    with `journalctl`: mark the error that ends a component, and warnings about
+    its configuration, with `telemetry.AlsoLocal`. `reporter` in `export.go`
+    holds each line until its export is confirmed and writes it to stderr if it
+    is not. Never print to stderr past it once `telemetry.Setup` has run.
+    Subcommands for a person (`snoopy-attest check`) print as they like.
+  - The message is all that the journal shows, so it has to make sense without
+    the attributes. Operators grep them: keep the text of existing ones.
+  - Nothing sensitive leaves the computer: no pictures, window titles, paths,
+    credentials or addresses. `scrub` removes paths and addresses from texts,
+    and an allow list (`filter.go`) limits span and HTTP attributes, but that
+    is the safety net: give the collector the plain message and put such
+    details in `telemetry.LocalText`.
+  - Spans only where there is a request, never for a frame, a probe or a
+    stream that stays open.
+  - It never blocks, fails or ends a component. Export problems are logged
+    locally, once per spell, and never through the telemetry log (but for the
+    one line when logs are delivered again).
+  - In managed mode the recorder takes `OTEL_*` from the managed file only
+    (`managedTelemetryEnv`). The SDK reads the process's environment, so that
+    is replaced before `Setup`; keep that order.
 - Dependencies are updated by Renovate; do not add Dependabot config.
 
 ## Releasing

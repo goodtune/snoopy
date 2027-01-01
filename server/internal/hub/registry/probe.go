@@ -45,6 +45,8 @@ type Prober struct {
 	Client   *http.Client
 	Interval time.Duration
 	Timeout  time.Duration
+	// OnFailure, if set, is called for every probe that fails.
+	OnFailure func()
 
 	pokeOnce sync.Once
 	pokes    chan string
@@ -108,6 +110,9 @@ func (p *Prober) Probe(ctx context.Context, s Service) bool {
 		if err := p.get(ctx, s, path); err == nil {
 			return true
 		}
+	}
+	if p.OnFailure != nil && ctx.Err() == nil {
+		p.OnFailure()
 	}
 	return false
 }

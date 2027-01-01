@@ -21,6 +21,7 @@ import (
 
 	"snoopy/internal/attest/logind"
 	"snoopy/internal/camera/onvif"
+	"snoopy/internal/telemetry"
 )
 
 // What the camera says when there is no screen to show.
@@ -55,7 +56,7 @@ type director struct {
 	src      *source
 	sessions sessions
 	motion   *motion
-	logf     func(string, ...any)
+	in       *instruments
 
 	shown    atomic.Pointer[image.YCbCr]
 	onMotion func(bool)
@@ -77,12 +78,12 @@ type director struct {
 	badSeq   uint64
 }
 
-func newDirector(cfg Config, src *source, s sessions, onMotion func(bool), logf func(string, ...any)) *director {
+func newDirector(cfg Config, src *source, s sessions, onMotion func(bool), in *instruments) *director {
 	d := &director{
-		cfg: cfg, src: src, sessions: s, logf: logf, onMotion: onMotion,
+		cfg: cfg, src: src, sessions: s, in: in, onMotion: onMotion,
 		motion:   newMotion(cfg.MotionPercent, cfg.MotionHold),
 		computer: collector{root: "/"},
-		visitors: loadVisitors(visitsFile(cfg.stateDir), logf),
+		visitors: loadVisitors(visitsFile(cfg.stateDir), in.log),
 	}
 	// Something to encode until the first step.
 	d.base = slate(cfg.Width, cfg.Height, msgNoPicture)
@@ -139,7 +140,7 @@ func (d *director) step(now time.Time) {
 		idle := msg == msgNobody || msg == msgLocked
 		if changed := msg != d.msg || uid != d.uid; changed || idle && fresh {
 			if changed {
-				d.logf("showing %q", msg)
+				d.in.log.Info(fmt.Sprintf("showing %q", msg), d.who(uid)...)
 			}
 			d.show(msg, idle, now)
 		}
@@ -148,12 +149,12 @@ func (d *director) step(now time.Time) {
 	case d.msg != "" || uid != d.uid || p.seq != d.seq:
 		c, r, err := decodeOnto(p.jpeg, d.cfg.Width, d.cfg.Height)
 		if err != nil {
-			d.logf("unreadable picture from uid %d: %v", uid, err)
+			d.in.log.Warn(fmt.Sprintf("unreadable picture from uid %d: %v", uid, err), d.who(uid)...)
 			d.badSeq = p.seq
 			break
 		}
 		if d.msg != "" || uid != d.uid || d.seq == 0 {
-			d.logf("showing the screen of uid %d", uid)
+			d.in.log.Info(fmt.Sprintf("showing the screen of uid %d", uid), d.who(uid)...)
 			d.motion.reset()
 			d.motion.trigger(now)
 		}
@@ -162,6 +163,7 @@ func (d *director) step(now time.Time) {
 		d.seq = p.seq
 	}
 	d.uid = uid
+	d.in.show(d.msg)
 	if s := (subject{user: d.user, uid: uid, screen: d.msg == ""}); s != *d.subject.Load() {
 		d.subject.Store(&s)
 	}
@@ -173,8 +175,23 @@ func (d *director) step(now time.Time) {
 	}
 	if a := d.motion.active(now); a != d.reported {
 		d.reported = a
+		if a {
+			d.in.motionEvents.Add(context.Background(), 1)
+		}
 		d.onMotion(a)
 	}
+}
+
+// who returns log attributes that name the user.
+func (d *director) who(uid uint32) []any {
+	var as []any
+	if uid != 0 {
+		as = append(as, "uid", uid)
+	}
+	if d.user != "" {
+		as = append(as, "user", d.user)
+	}
+	return as
 }
 
 // measureEvery is how often the dashboard's figures are updated.
@@ -236,8 +253,8 @@ func (l *logindSessions) ActiveSession(seat string) (*logind.Session, error) {
 
 // Options are Run's dependencies.
 type Options struct {
-	Version string
-	Logf    func(string, ...any)
+	Version   string
+	Telemetry *telemetry.Telemetry
 }
 
 // Run serves the camera until ctx is done.
@@ -246,6 +263,7 @@ func Run(ctx context.Context, cfg Config, o Options) error {
 }
 
 func run(ctx context.Context, cfg Config, o Options, who sessions) error {
+	in := newInstruments(o.Telemetry)
 	ffmpeg, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		return errors.New("ffmpeg not found in PATH")
@@ -265,9 +283,9 @@ func run(ctx context.Context, cfg Config, o Options, who sessions) error {
 	if err != nil {
 		return fmt.Errorf("frame socket: %w", err)
 	}
-	src := newSource(o.Logf)
+	src := newSource(in)
 
-	rtsp, err := startRTSP(cfg.Addr, cfg.RTSPPort, cfg.User, cfg.Password, o.Logf)
+	rtsp, err := startRTSP(cfg.Addr, cfg.RTSPPort, cfg.User, cfg.Password, in)
 	if err != nil {
 		_ = l.Close()
 		return err
@@ -281,13 +299,16 @@ func run(ctx context.Context, cfg Config, o Options, who sessions) error {
 		RTSPPort: cfg.RTSPPort, HTTPPort: cfg.ONVIFPort,
 		Width: cfg.Width, Height: cfg.Height, FPS: cfg.FPS,
 		GOP: keyframeSeconds * cfg.FPS, BitrateKbps: maxBitrateKbps,
-		H264Profile: rtsp.profile,
-		Snapshot:    func() ([]byte, error) { return jpegOf(dir.picture()) },
-		Web:         newWebAPI(func() ([]byte, error) { return jpegOf(dir.picture()) }),
-		Logf:        o.Logf,
+		H264Profile:  rtsp.profile,
+		Snapshot:     func() ([]byte, error) { return jpegOf(dir.picture()) },
+		Web:          newWebAPI(func() ([]byte, error) { return jpegOf(dir.picture()) }, in),
+		Log:          in.log,
+		OnRequest:    in.onvifRequest,
+		OnAuthFailed: in.authFailed,
+		Wrap:         in.http,
 	}
 	dev.Init()
-	dir = newDirector(cfg, src, who, dev.SetMotion, o.Logf)
+	dir = newDirector(cfg, src, who, dev.SetMotion, in)
 	publish := rtsp.publish
 	var st *store
 	if cfg.Video {
@@ -296,7 +317,7 @@ func run(ctx context.Context, cfg Config, o Options, who sessions) error {
 			if s := dir.subject.Load(); s.screen {
 				src.saved(s.uid)
 			}
-		}, o.Logf)
+		}, in)
 		if err != nil {
 			_ = l.Close()
 			return err
@@ -308,16 +329,20 @@ func run(ctx context.Context, cfg Config, o Options, who sessions) error {
 	}
 	enc := &encoder{
 		ffmpeg: ffmpeg, names: names, w: cfg.Width, h: cfg.Height, fps: cfg.FPS,
-		picture: dir.picture, publish: publish, logf: o.Logf,
+		picture: dir.picture, publish: publish, in: in,
 		minBackoff: time.Second, maxBackoff: 30 * time.Second,
 	}
+
+	in.observe()
 
 	httpLn, err := dev.Listen(cfg.Addr)
 	if err != nil {
 		_ = l.Close()
 		return err
 	}
-	o.Logf("camera %q: ONVIF on port %d, RTSP on port %d, signing in as %q", cfg.Name, cfg.ONVIFPort, cfg.RTSPPort, cfg.User)
+	ports := fmt.Sprintf("camera %q: ONVIF on port %d, RTSP on port %d", cfg.Name, cfg.ONVIFPort, cfg.RTSPPort)
+	// The name to sign in with is half of what it takes.
+	in.log.Info(ports, telemetry.LocalText("%s, signing in as %q", ports, cfg.User))
 
 	var wg sync.WaitGroup
 	wg.Go(func() { dir.run(ctx) })
@@ -339,7 +364,7 @@ func run(ctx context.Context, cfg Config, o Options, who sessions) error {
 		wg.Go(func() { dev.Discover(ctx) })
 	}
 	if all := services(cfg, rtsp.server.NetListener().Addr(), o.Version); len(all) > 0 {
-		wg.Go(func() { advertise(ctx, cfg.Name, all, o.Logf) })
+		wg.Go(func() { advertise(ctx, cfg.Name, all, in.log) })
 	}
 	<-ctx.Done()
 	wg.Wait()
