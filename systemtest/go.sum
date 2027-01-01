@@ -1,0 +1,4 @@
+github.com/0x524a/onvif-go v1.3.0 h1:zGyck8ttO+65+bCL0hTqSfmMIDKyEzdxyqM19ILSIMA=
+github.com/0x524a/onvif-go v1.3.0/go.mod h1:DZmbBkLpgPNhrr8mSUwoZbl1KonqtcWf/YleHdHo96Q=
+github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
+github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
