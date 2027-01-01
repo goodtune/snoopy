@@ -337,6 +337,13 @@ CI mirrors these commands; keep them passing locally before pushing.
   - New behaviour gets a metric, in the component's `instruments.go` and in
     `docs/telemetry.md` (tested). Attributes have few, fixed values: never a
     file, a frame, a user, a desktop or anything a client sent.
+  - Logs go to OpenTelemetry when it is configured; stderr (the journal) is the
+    fallback. Nothing is logged to both, except for what an operator must find
+    with `journalctl`: mark the error that ends a component, and warnings about
+    its configuration, with `telemetry.AlsoLocal`. `reporter` in `export.go`
+    holds each line until its export is confirmed and writes it to stderr if it
+    is not. Never print to stderr past it once `telemetry.Setup` has run.
+    Subcommands for a person (`snoopy-attest check`) print as they like.
   - The message is all that the journal shows, so it has to make sense without
     the attributes. Operators grep them: keep the text of existing ones.
   - Nothing sensitive leaves the computer: no pictures, window titles, paths,
@@ -347,7 +354,8 @@ CI mirrors these commands; keep them passing locally before pushing.
   - Spans only where there is a request, never for a frame, a probe or a
     stream that stays open.
   - It never blocks, fails or ends a component. Export problems are logged
-    locally, once per spell, and never through the telemetry log.
+    locally, once per spell, and never through the telemetry log (but for the
+    one line when logs are delivered again).
   - In managed mode the recorder takes `OTEL_*` from the managed file only
     (`managedTelemetryEnv`). The SDK reads the process's environment, so that
     is replaced before `Setup`; keep that order.

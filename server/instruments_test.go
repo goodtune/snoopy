@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -297,6 +299,44 @@ func TestResolveConfigTelemetry(t *testing.T) {
 		res, err := resolveConfig(tt.mf, lookupMap(nil), nil, os.Stderr)
 		if err != nil || len(res.telemetry) != tt.want {
 			t.Errorf("%s: telemetry = %v, %v", name, res.telemetry, err)
+		}
+	}
+}
+
+// TestRecorderProcess is not a test: TestStderrWithTelemetry runs it as the
+// recorder.
+func TestRecorderProcess(*testing.T) {
+	if os.Getenv("SNOOPY_TEST_PROCESS") == "1" {
+		os.Args = os.Args[:1]
+		os.Exit(realMain())
+	}
+}
+
+// With telemetry, stderr has what is wrong with the configuration and why the
+// recorder ended, and next to nothing else.
+func TestStderrWithTelemetry(t *testing.T) {
+	if _, err := os.Stat(managedConfigPath); err == nil {
+		t.Skip("this computer has a managed configuration")
+	}
+	c := telemetrytest.NewLogReceiver(t)
+	none := "unix:path=" + filepath.Join(t.TempDir(), "none")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRecorderProcess$")
+	cmd.Env = append(os.Environ(), "SNOOPY_TEST_PROCESS=1", "SNOOPY_RTSP_PORT=8554",
+		"DBUS_SESSION_BUS_ADDRESS="+none, "DBUS_SYSTEM_BUS_ADDRESS="+none)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 {
+		t.Fatalf("%v: %s", err, stderr.String())
+	}
+	got := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+	if len(got) != 3 || !strings.Contains(got[0], "logs are exported over OTLP to "+c.Listener.Addr().String()) ||
+		!strings.Contains(got[1], "SNOOPY_RTSP_PORT") || !strings.Contains(got[2], "ERROR: ConnectSessionBus") {
+		t.Errorf("stderr = %q", got)
+	}
+	sent := strings.Join(c.Lines(), "\n")
+	for _, want := range []string{"SNOOPY_RTSP_PORT", " starting", "ConnectSessionBus"} {
+		if !strings.Contains(sent, want) {
+			t.Errorf("the collector has no %q: %q", want, sent)
 		}
 	}
 }

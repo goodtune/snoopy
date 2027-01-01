@@ -2,9 +2,30 @@ package main
 
 import (
 	"bytes"
+	"net"
+	"strconv"
 	"strings"
 	"testing"
+
+	"snoopy/internal/telemetry/telemetrytest"
 )
+
+// With telemetry, stderr has why the hub ended, and next to nothing else.
+func TestFatalErrorIsLoggedTwice(t *testing.T) {
+	c := telemetrytest.NewLogReceiver(t)
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+	port := strconv.Itoa(taken.Addr().(*net.TCPAddr).Port)
+	var out, errOut bytes.Buffer
+	rc := realMain([]string{"-addr", "127.0.0.1", "-plain-http", "-http-port", port, "-state-dir", t.TempDir()}, env(nil), &out, &errOut)
+	if rc != 1 {
+		t.Errorf("rc = %d", rc)
+	}
+	c.WantFatal(t, errOut.String(), " starting", "address already in use")
+}
 
 func env(m map[string]string) func(string) (string, bool) {
 	return func(k string) (string, bool) { v, ok := m[k]; return v, ok }

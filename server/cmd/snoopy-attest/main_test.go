@@ -3,10 +3,34 @@ package main
 import (
 	"bytes"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"snoopy/internal/telemetry/telemetrytest"
 )
+
+// With telemetry, stderr has why the attestor ended, and next to nothing else.
+func TestFatalErrorIsLoggedTwice(t *testing.T) {
+	c := telemetrytest.NewLogReceiver(t)
+	t.Setenv("DBUS_SYSTEM_BUS_ADDRESS", "unix:path="+filepath.Join(t.TempDir(), "none"))
+	if _, err := user.Lookup("nobody"); err != nil {
+		t.Skip(err)
+	}
+	conf := filepath.Join(t.TempDir(), "attest.conf")
+	if err := os.WriteFile(conf, []byte("SNOOPY_ATTEST_DEVICE_ID=desk1\nSNOOPY_ATTEST_USER=nobody\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rc, _, errOut := run(t, "-config", conf)
+	if rc != 1 {
+		t.Errorf("rc = %d", rc)
+	}
+	if strings.HasPrefix(errOut, "warning: not running as root") { // before telemetry starts
+		_, errOut, _ = strings.Cut(errOut, "\n")
+	}
+	c.WantFatal(t, errOut, "connect system bus", "connect system bus")
+}
 
 func run(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()

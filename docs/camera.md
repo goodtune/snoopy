@@ -329,6 +329,7 @@ Flag, then environment, then default. systemd reads the environment from
 | Problem | Look at |
 | --- | --- |
 | Protect does not find it | Different network: add it by address and port. Firewall: 8000/tcp and 8555/tcp |
+| Nothing in the journal | With [telemetry](telemetry.md#where-the-logs-are) on, the logs below are in your log backend |
 | The sign-in is refused | `journalctl -u snoopy-camera` says so, and says if the clocks differ |
 | Protect shows no motion | Protect decides that at adoption: remove the camera and adopt it again |
 | *Snoopy isn't recording* while someone is logged in | `journalctl --user -u snoopy` as that user |

@@ -132,5 +132,5 @@ func startTelemetry() (*instruments, func()) {
 	return newInstruments(t), func() { stop(); restore() }
 }
 
-// stderrLog is the log that the operator reads.
+// stderrLog is the local log.
 var stderrLog = log.New(os.Stderr, "", log.LstdFlags)

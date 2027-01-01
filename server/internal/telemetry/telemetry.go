@@ -6,6 +6,10 @@
 // does not fit, exports happen in the background with a timeout, a collector
 // that is away is one line in the local log, and Setup cannot fail.
 //
+// Logs go to the collector instead of the local log, if there is one. The
+// local log then has one line that says so, lines marked AlsoLocal, and every
+// line that the collector does not confirm (reporter).
+//
 // What leaves the computer is limited here, for all components at once: text
 // is stripped of paths and network addresses (scrub), and spans and HTTP
 // metrics keep only the attributes in an allow list (filter.go).
@@ -15,8 +19,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -56,14 +62,13 @@ type Options struct {
 	Instance string
 	// Attributes are added to the resource.
 	Attributes []attribute.KeyValue
-	// Local writes one line to the log that the operator reads (stderr, and
-	// so the journal).
+	// Local writes one line to the local log (stderr, and so the journal).
 	Local func(line string)
 }
 
 // Telemetry is what a component logs, counts and traces with.
 type Telemetry struct {
-	// Log writes to the local log, and to the collector if there is one.
+	// Log writes to the collector if it gets logs, or else to the local log.
 	Log    *slog.Logger
 	Meter  metric.Meter
 	Tracer trace.Tracer
@@ -88,6 +93,10 @@ type Parts struct {
 	Metrics sdkmetric.Reader
 	Logs    sdklog.Processor
 	Traces  sdktrace.SpanProcessor
+
+	// report is told by Logs what was delivered. Without it nobody knows, and
+	// the local log has every line as well.
+	report *reporter
 }
 
 // New builds telemetry on top of p. Setup does so with exporters; tests use
@@ -121,7 +130,13 @@ func New(ctx context.Context, o Options, p Parts) (*Telemetry, func(context.Cont
 	}
 	if p.Logs != nil {
 		lp := sdklog.NewLoggerProvider(sdklog.WithResource(res), sdklog.WithProcessor(p.Logs))
-		handler, stops = fanout{local: local, remote: newRemote(o.Component, lp)}, append(stops, lp.Shutdown)
+		remote, report := newRemote(o.Component, lp), p.report
+		if report == nil {
+			report = &reporter{local: o.Local, direct: true}
+		}
+		log := slog.New(remote).With("component", o.Component)
+		report.remote = func(line string) { log.Info(line) }
+		handler, stops = exportHandler{report, remote}, append(stops, lp.Shutdown)
 	}
 
 	t := build(o.Component, slog.New(handler).With("component", o.Component), meters, tracers)
@@ -175,10 +190,10 @@ func newResource(ctx context.Context, o Options) *resource.Resource {
 // The returned function must be called before the process exits. It delivers
 // what is left, for up to ShutdownTimeout.
 func Setup(ctx context.Context, o Options) (*Telemetry, func()) {
-	return setup(ctx, o, os.Getenv, ShutdownTimeout)
+	return setup(ctx, o, os.Getenv, ShutdownTimeout, stalled)
 }
 
-func setup(ctx context.Context, o Options, getenv func(string) string, timeout time.Duration) (*Telemetry, func()) {
+func setup(ctx context.Context, o Options, getenv func(string) string, timeout, stalled time.Duration) (*Telemetry, func()) {
 	warn := func(format string, args ...any) { o.Local("WARNING: telemetry: " + fmt.Sprintf(format, args...)) }
 	wanted, problems := signals(getenv)
 	for _, p := range problems {
@@ -189,7 +204,7 @@ func setup(ctx context.Context, o Options, getenv func(string) string, timeout t
 		return t, func() { stop(ctx) }
 	}
 
-	report := &reporter{local: o.Local}
+	report := &reporter{local: o.Local, queue: logQueue(getenv), stalled: stalled}
 	otel.SetErrorHandler(report)
 	var (
 		parts Parts
@@ -206,7 +221,7 @@ func setup(ctx context.Context, o Options, getenv func(string) string, timeout t
 		case logs:
 			var e *otlploghttp.Exporter
 			if e, err = otlploghttp.New(ctx); err == nil {
-				parts.Logs = sdklog.NewBatchProcessor(reportLogs{e, report})
+				parts.Logs, parts.report = sdklog.NewBatchProcessor(reportLogs{e, report}), report
 			}
 		case traces:
 			var e sdktrace.SpanExporter
@@ -222,7 +237,11 @@ func setup(ctx context.Context, o Options, getenv func(string) string, timeout t
 	}
 	t, stop := New(ctx, o, parts)
 	if len(on) > 0 {
-		o.Local("Telemetry enabled: sending " + strings.Join(on, ", ") + " to the OpenTelemetry collector")
+		line := "Telemetry enabled: sending " + strings.Join(on, ", ") + " to the OpenTelemetry collector"
+		if parts.Logs != nil {
+			line += "; logs are exported over OTLP to " + logsAddress(getenv) + "; the journal shows only start-up and failures"
+		}
+		o.Local(line)
 	}
 	return t, func() {
 		if report.end() {
@@ -231,7 +250,16 @@ func setup(ctx context.Context, o Options, getenv func(string) string, timeout t
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 		defer cancel()
 		stop(ctx)
+		report.close()
 	}
+}
+
+// logQueue returns how many records the SDK's queue for logs holds.
+func logQueue(getenv func(string) string) int {
+	if n, err := strconv.Atoi(getenv("OTEL_BLRP_MAX_QUEUE_SIZE")); err == nil && n > 0 {
+		return n
+	}
+	return 2048
 }
 
 const (
@@ -249,12 +277,7 @@ func signals(getenv func(string) string) (on, problems []string) {
 	}
 	for _, signal := range []string{metrics, logs, traces} {
 		name := strings.ToUpper(signal)
-		key := "OTEL_EXPORTER_OTLP_" + name + "_ENDPOINT"
-		endpoint := get(key)
-		if endpoint == "" {
-			key = "OTEL_EXPORTER_OTLP_ENDPOINT"
-			endpoint = get(key)
-		}
+		key, endpoint := endpointOf(name, get)
 		switch exporter := strings.ToLower(get("OTEL_" + name + "_EXPORTER")); {
 		case endpoint == "" || exporter == "none":
 			continue
@@ -278,4 +301,29 @@ func signals(getenv func(string) string) (on, problems []string) {
 		on = append(on, signal)
 	}
 	return on, problems
+}
+
+// endpointOf returns the endpoint for a signal, and the variable that has it.
+func endpointOf(name string, get func(string) string) (key, endpoint string) {
+	key = "OTEL_EXPORTER_OTLP_" + name + "_ENDPOINT"
+	if endpoint = get(key); endpoint == "" {
+		key = "OTEL_EXPORTER_OTLP_ENDPOINT"
+		endpoint = get(key)
+	}
+	return key, endpoint
+}
+
+// logsAddress returns the host and port that logs go to, and nothing else of
+// the endpoint, which may contain a password or a token.
+func logsAddress(getenv func(string) string) string {
+	_, endpoint := endpointOf("LOGS", func(k string) string { return strings.TrimSpace(getenv(k)) })
+	u, err := url.Parse(endpoint)
+	if err != nil { // signals has checked it
+		return "the collector"
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	return net.JoinHostPort(u.Hostname(), port)
 }

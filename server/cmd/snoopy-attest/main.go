@@ -173,7 +173,7 @@ func cmdRun(cfg *attest.Config, args []string, stderr io.Writer) int {
 	defer stop()
 	lc, err := logind.Connect()
 	if err != nil {
-		tel.Log.Error(err.Error())
+		tel.Log.Error(err.Error(), telemetry.AlsoLocal)
 		return 1
 	}
 	defer func() { _ = lc.Close() }()
@@ -184,7 +184,7 @@ func cmdRun(cfg *attest.Config, args []string, stderr io.Writer) int {
 		Telemetry: tel,
 	})
 	if err != nil {
-		tel.Log.Error(fmt.Sprintf("fatal: %v", err))
+		tel.Log.Error(fmt.Sprintf("fatal: %v", err), telemetry.AlsoLocal)
 		return 1
 	}
 	return 0

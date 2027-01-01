@@ -93,7 +93,7 @@ starts and stops with your GNOME session (not on SSH or TTY logins).
 ```bash
 systemctl --user enable --now snoopy.service   # your user, now (not as root)
 sudo systemctl --global enable snoopy.service  # or every user, at next login
-journalctl --user -u snoopy.service -f         # logs
+journalctl --user -u snoopy.service -f         # logs (without telemetry)
 ```
 
 **Login screens.** A global enable also reaches the display manager's own
@@ -167,7 +167,8 @@ none of them needs a port that another one has.
 Every component can now send metrics, logs and traces to an OpenTelemetry
 collector; see [Telemetry](#telemetry). It is off until you configure it. An
 `OTEL_EXPORTER_OTLP_ENDPOINT` that is already in a component's environment turns
-it on.
+it on, and its logs then go to the collector instead of the journal. To keep
+them in the journal, set `OTEL_LOGS_EXPORTER=none`.
 
 ### How recording works
 
@@ -399,6 +400,10 @@ restart it:
 ```bash
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
 ```
+
+The component's logs then go to the collector **instead of the journal**, so look
+for them in your log backend, such as Loki. The journal keeps start-up, fatal
+errors and, while the collector is away, every line.
 
 A collector that is slow or away never affects a component, and neither
 pictures, passwords, network addresses nor directories are sent. See
