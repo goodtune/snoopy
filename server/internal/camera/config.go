@@ -71,7 +71,7 @@ func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Wr
 	var size, idle string
 	fs.StringVar(&c.Addr, "addr", "0.0.0.0", usage("addr", "Bind address for ONVIF and RTSP"))
 	fs.IntVar(&c.ONVIFPort, "onvif-port", 8000, usage("onvif-port", "ONVIF port (HTTP)"))
-	fs.IntVar(&c.RTSPPort, "rtsp-port", 8555, usage("rtsp-port", "RTSP port (TCP); the recorder's own stream uses 8554"))
+	fs.IntVar(&c.RTSPPort, "rtsp-port", 8555, usage("rtsp-port", "RTSP port (TCP)"))
 	fs.StringVar(&c.User, "user", "", usage("user", "User name the video recorder signs in with (required)"))
 	password := fs.String("password", "", usage("password", "Password the video recorder signs in with (required; use the environment variable, command lines are visible to other local users)"))
 	fs.StringVar(&c.Name, "name", "", usage("name", "Camera name, also printed on the picture (empty: the host name)"))
@@ -82,7 +82,7 @@ func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Wr
 	fs.Float64Var(&c.MotionPercent, "motion-percent", 0.1, usage("motion-percent", "Share of the screen, in percent, that has to change to count as motion"))
 	fs.DurationVar(&c.MotionHold, "motion-hold", 30*time.Second, usage("motion-hold", "How long motion lasts after the last change"))
 	fs.StringVar(&c.MAC, "mac", "", usage("mac", "MAC address to report (empty: that of the interface the video recorder connects to)"))
-	fs.BoolVar(&c.Discovery, "discovery", true, usage("discovery", "Let video recorders (ONVIF, UDP 3702) and snoopy-hub (mDNS) find the camera on the local network"))
+	fs.BoolVar(&c.Discovery, "discovery", true, usage("discovery", "Let video recorders (ONVIF, UDP 3702) and snoopy-hub and VLC (mDNS) find the camera on the local network"))
 	fs.StringVar(&idle, "idle-panels", strings.Join(panels, ","), usage("idle-panels", "What to show about this computer while nobody is using it, in this order; none shows only why"))
 	fs.StringVar(&c.IdleText, "idle-text", "", usage("idle-text", "A line of your own to show while nobody is using this computer"))
 	fs.BoolVar(&c.Video, "video", true, usage("video", "Save the video in -video-dir"))

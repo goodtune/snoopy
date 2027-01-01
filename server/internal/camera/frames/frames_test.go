@@ -3,8 +3,11 @@ package frames
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -32,22 +35,26 @@ func TestReadRefusesWhatWriteDoesNotSend(t *testing.T) {
 	}
 }
 
-// The recorder may start before the camera service and outlive it.
+// The recorder may start before the camera service and outlive it. However
+// long the service is away, that is one line in the log.
 func TestSenderReconnects(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan struct{})
 	var seq uint64
+	var mu sync.Mutex
+	var lines []string
+	logf := func(f string, a ...any) { mu.Lock(); defer mu.Unlock(); lines = append(lines, fmt.Sprintf(f, a...)) }
 	go func() {
 		defer close(done)
 		Sender{
-			Socket: path, Every: time.Millisecond, Retry: 10 * time.Millisecond, Logf: func(string, ...any) {},
+			Socket: path, Every: time.Millisecond, Retry: 10 * time.Millisecond, Logf: logf,
 			Latest: func() ([]byte, uint64) { seq++; return []byte("picture"), seq },
 		}.Run(ctx)
 	}()
 	for range 2 {
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond) // several attempts
 		l, err := net.Listen("unix", path)
 		if err != nil {
 			t.Fatal(err)
@@ -60,9 +67,19 @@ func TestSenderReconnects(t *testing.T) {
 		if got, err := Read(c); err != nil || string(got) != "picture" {
 			t.Errorf("Read = %q, %v", got, err)
 		}
-		_ = c.Close()
 		_ = l.Close()
+		_ = c.Close()
 	}
+	time.Sleep(100 * time.Millisecond)
 	cancel()
 	<-done
+	want := []string{"No connection", "Sending", "No connection", "Sending", "No connection"}
+	if len(lines) != len(want) {
+		t.Fatalf("log = %q, want %d lines", lines, len(want))
+	}
+	for i, w := range want {
+		if !strings.HasPrefix(lines[i], w) {
+			t.Errorf("line %d = %q, want %q", i, lines[i], w)
+		}
+	}
 }

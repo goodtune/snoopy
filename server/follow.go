@@ -34,11 +34,11 @@ import (
 // tailMP4), and writes at most one JPEG per second of
 // recording (GNOME's pipewiresrc resends the last frame every second on a
 // static screen, so the final state after a change is always emitted). The
-// capture loop publishes the newest one.
+// newest one goes to snoopy-camera (frames.Sender).
 //
 // Which file to follow comes from the record loop (currentRecording), never
 // from looking in the directory: the newest file there may be from an earlier
-// login, and would be shown, streamed and saved as if it were live. Until this
+// login, and would be shown and saved as if it were live. Until this
 // process has recorded something there is no frame at all.
 //
 // A path is not enough to identify a segment: when GNOME's first pipeline

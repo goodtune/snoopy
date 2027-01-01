@@ -337,7 +337,9 @@ func run(ctx context.Context, cfg Config, o Options, who sessions) error {
 	}
 	if cfg.Discovery {
 		wg.Go(func() { dev.Discover(ctx) })
-		wg.Go(func() { advertise(ctx, cfg.Name, cfg.ONVIFPort, cfg.RTSPPort, o.Version, o.Logf) })
+	}
+	if all := services(cfg, rtsp.server.NetListener().Addr(), o.Version); len(all) > 0 {
+		wg.Go(func() { advertise(ctx, cfg.Name, all, o.Logf) })
 	}
 	<-ctx.Done()
 	wg.Wait()

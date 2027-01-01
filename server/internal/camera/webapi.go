@@ -13,8 +13,7 @@ import (
 // webEvery is how often a new picture is offered to snoopy-hub.
 const webEvery = 2 * time.Second
 
-// webAPI serves the camera's picture the way the recorder serves the
-// screen, which is what snoopy-hub reads: /sse/image announces each new
+// webAPI serves the camera's picture to snoopy-hub: /sse/image announces each new
 // picture and /images/ serves it. The caller checks who is asking.
 type webAPI struct {
 	jpeg func() ([]byte, error)
@@ -67,7 +66,7 @@ func (a *webAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (a *webAPI) image(w http.ResponseWriter, file string) {
 	n, err := strconv.ParseInt(strings.TrimSuffix(file, ".jpg"), 10, 64)
-	if file == "waiting.jpg" { // the recorder's first picture; the hub checks health by it
+	if file == "waiting.jpg" { // the newest one; the hub checks health by it
 		n, err = a.newest()
 	}
 	a.mu.Lock()

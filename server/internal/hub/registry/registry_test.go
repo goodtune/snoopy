@@ -70,9 +70,9 @@ func TestParseStatic(t *testing.T) {
 	}
 	want := []StaticEntry{
 		{"alice", "alice-pc.example.net", 8900, 8554},
-		{"bob", "10.0.0.5", 8900, 0},
+		{"bob", "10.0.0.5", 8000, 0},
 		{"carol", "fd00::7", 9000, 0},
-		{"dave", "fd00::8", 8900, 0},
+		{"dave", "fd00::8", 8000, 0},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %+v", got)

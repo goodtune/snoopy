@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -32,7 +31,7 @@ const managedKey = envPrefix + "MANAGED"
 const envPrefix = "SNOOPY_"
 
 // envName returns the environment variable for flag name, e.g.
-// "image-interval" -> "SNOOPY_IMAGE_INTERVAL".
+// "stall-timeout" -> "SNOOPY_STALL_TIMEOUT".
 func envName(name string) string {
 	return envPrefix + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
 }
@@ -80,19 +79,6 @@ func (e *envDefaults) duration(name string, def time.Duration) time.Duration {
 		return def
 	}
 	return d
-}
-
-func (e *envDefaults) int(name string, def int) int {
-	key, v, ok := e.value(name)
-	if !ok {
-		return def
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil {
-		e.errs = append(e.errs, fmt.Errorf("%s=%q: not an integer", key, v))
-		return def
-	}
-	return n
 }
 
 // bool parses a boolean variable with the same spellings as SNOOPY_MANAGED
@@ -179,6 +165,58 @@ func loadManagedFile(path string) managedFile {
 	return mf
 }
 
+// removedFlags are the settings that served the recorder's own web page and
+// RTSP stream until 0.7.0. Configuration files still set their variables, and
+// a desktop must not stop recording over that, so they are accepted and have
+// no effect.
+var removedFlags = []string{
+	"addr", "port", "image-interval", "image-cache-size",
+	"rtsp", "rtsp-addr", "rtsp-port", "rtsp-codec", "rtsp-user", "rtsp-password", "rtsp-max-height",
+}
+
+// removedValue is the value of a removed flag: anything, forgotten at once.
+type removedValue struct{ bool bool }
+
+func (removedValue) String() string     { return "" }
+func (removedValue) Set(string) error   { return nil }
+func (v removedValue) IsBoolFlag() bool { return v.bool }
+
+func isRemoved(f *flag.Flag) bool { _, ok := f.Value.(removedValue); return ok }
+
+// removedSettings names the removed settings that are still given, as flags
+// or as variables in any of the sources. It never returns their values: one
+// is a password.
+func removedSettings(fset *flag.FlagSet, sources ...func(string) (string, bool)) []string {
+	var names []string
+	fset.Visit(func(f *flag.Flag) {
+		if isRemoved(f) {
+			names = append(names, "-"+f.Name)
+		}
+	})
+	for _, name := range removedFlags {
+		for _, lookup := range sources {
+			if _, _, ok := newEnvDefaults(lookup).value(name); ok {
+				names = append(names, envName(name))
+				break
+			}
+		}
+	}
+	return names
+}
+
+// printDefaults is fset.PrintDefaults without the removed flags.
+func printDefaults(fset *flag.FlagSet, out io.Writer) {
+	shown := flag.NewFlagSet("", flag.ContinueOnError)
+	shown.SetOutput(out)
+	fset.VisitAll(func(f *flag.Flag) {
+		if !isRemoved(f) {
+			shown.Var(f.Value, f.Name, f.Usage)
+			shown.Lookup(f.Name).DefValue = f.DefValue
+		}
+	})
+	shown.PrintDefaults()
+}
+
 // resolved is the effective configuration chosen by resolveConfig.
 type resolved struct {
 	opts        options
@@ -209,6 +247,9 @@ func parseManagedSwitch(v string) (bool, error) {
 // Environment variables whose value differs from the file and flags given
 // on the command line are reported in ignored and have no effect; -version
 // and -help still work.
+//
+// Settings from before 0.7.0 that no longer exist (removedFlags) are ignored
+// in either mode, whatever their value, with one warning that names them.
 //
 // Errors wrap flag.ErrHelp for -help; any other error means exit status 2.
 func resolveConfig(mf managedFile, lookupEnv func(string) (string, bool), args []string, out io.Writer) (resolved, error) {
@@ -248,30 +289,21 @@ func resolveConfig(mf managedFile, lookupEnv func(string) (string, bool), args [
 	fset.DurationVar(&o.segment, "segment", env.duration("segment", 30*time.Minute), usage("segment", "Segment duration"))
 	fset.DurationVar(&o.pause, "pause", env.duration("pause", 1*time.Second), usage("pause", "Pause between segments"))
 	fset.StringVar(&o.fileTemplate, "template", env.string("template", "screen-%d-%t.webm"), usage("template", "Filename template used by GNOME Shell"))
-	fset.StringVar(&o.addr, "addr", env.string("addr", "127.0.0.1"), usage("addr", "HTTP server bind address (0.0.0.0 exposes it on the LAN)"))
-	fset.IntVar(&o.port, "port", env.int("port", 8900), usage("port", "HTTP server port"))
-	fset.DurationVar(&o.imageInterval, "image-interval", env.duration("image-interval", 5*time.Second), usage("image-interval", "Interval between screen captures for web streaming"))
-	fset.IntVar(&o.imageCacheSize, "image-cache-size", env.int("image-cache-size", 100), usage("image-cache-size", "Maximum number of images to keep in cache"))
 	fset.DurationVar(&o.healthCheck, "health-check", env.duration("health-check", 15*time.Second), usage("health-check", "Interval for DBus connection health checks"))
 	fset.DurationVar(&o.stallTimeout, "stall-timeout", env.duration("stall-timeout", 5*time.Minute), usage("stall-timeout", "Restart the segment if its file has not grown for this long (0 disables)"))
-	fset.BoolVar(&o.rtsp.enabled, "rtsp", env.bool("rtsp", false), usage("rtsp", "Broadcast the captured frames as an RTSP stream (MPEG-4) and advertise it over mDNS"))
-	fset.StringVar(&o.rtsp.addr, "rtsp-addr", env.string("rtsp-addr", "0.0.0.0"), usage("rtsp-addr", "RTSP server bind address (independent of -addr)"))
-	fset.IntVar(&o.rtsp.port, "rtsp-port", env.int("rtsp-port", 8554), usage("rtsp-port", "RTSP server port (TCP)"))
-	fset.StringVar(&o.rtsp.codec, "rtsp-codec", env.string("rtsp-codec", rtspCodecAuto), usage("rtsp-codec", "RTSP video codec: auto (MPEG-4 Part 2 if available, else H.264), mpeg4 or h264"))
-	fset.StringVar(&o.rtsp.user, "rtsp-user", env.string("rtsp-user", ""), usage("rtsp-user", "RTSP user name readers must authenticate with (requires -rtsp-password)"))
-	// The password's default is applied after parsing so that -help never
-	// prints it.
-	fset.StringVar(&o.rtsp.password, "rtsp-password", "", usage("rtsp-password", "RTSP password (requires -rtsp-user; prefer the environment variable, command lines are visible to other local users)"))
-	envPassword := env.string("rtsp-password", "")
-	fset.IntVar(&o.rtsp.maxHeight, "rtsp-max-height", env.int("rtsp-max-height", 1080), usage("rtsp-max-height", "Downscale RTSP frames taller than this many pixels (0 keeps the source size)"))
 	fset.StringVar(&o.cameraSocket, "camera-socket", env.string("camera-socket", frames.DefaultSocket), usage("camera-socket", "Unix socket of snoopy-camera, which gets the pictures while it is running (none disables)"))
 	fset.BoolVar(&o.keepRecordings, "keep-recordings", env.bool("keep-recordings", true), usage("keep-recordings", "Keep recordings in -out that snoopy-camera has saved as well; false deletes each one once it is saved"))
 	fset.BoolVar(&showVersion, "version", false, "Print version information and exit")
-	if managed {
-		fset.Usage = func() {
+	for _, name := range removedFlags {
+		fset.Var(removedValue{bool: name == "rtsp"}, name, "")
+	}
+	fset.Usage = func() {
+		if managed {
 			_, _ = fmt.Fprintf(out, "Usage of snoopy (managed by %s: flags and SNOOPY_* environment are ignored):\n", mf.path)
-			fset.PrintDefaults()
+		} else {
+			_, _ = fmt.Fprintln(out, "Usage of snoopy:")
 		}
+		printDefaults(fset, out)
 	}
 
 	if err := fset.Parse(args); err != nil {
@@ -296,10 +328,14 @@ func resolveConfig(mf managedFile, lookupEnv func(string) (string, bool), args [
 		}
 	}
 
+	if names := removedSettings(fset, lookup, lookupEnv); len(names) > 0 {
+		res.warnings = append(res.warnings, fmt.Sprintf("ignored settings that snoopy no longer has: %s. It opens no network ports any more; snoopy-camera shows the live picture (see camera.md). Please remove them; a later release may refuse the flags", strings.Join(names, ", ")))
+	}
+
 	if managed {
 		// Undo any flag given on the command line.
 		fset.Visit(func(f *flag.Flag) {
-			if f.Name == "version" {
+			if f.Name == "version" || isRemoved(f) {
 				return
 			}
 			res.ignored = append(res.ignored, "-"+f.Name)
@@ -307,7 +343,7 @@ func resolveConfig(mf managedFile, lookupEnv func(string) (string, bool), args [
 		})
 		// Report environment settings that would have changed something.
 		fset.VisitAll(func(f *flag.Flag) {
-			if f.Name == "version" {
+			if f.Name == "version" || isRemoved(f) {
 				return
 			}
 			key := envName(f.Name)
@@ -324,22 +360,14 @@ func resolveConfig(mf managedFile, lookupEnv func(string) (string, bool), args [
 		sort.Strings(res.ignored)
 	}
 
-	if o.rtsp.password == "" {
-		o.rtsp.password = envPassword
-	}
-
 	if err := env.err(); err != nil {
 		if managed {
 			return res, fmt.Errorf("invalid %s: %w", mf.path, err)
 		}
 		return res, fmt.Errorf("invalid environment: %w", err)
 	}
-	if o.segment <= 0 || o.healthCheck <= 0 || o.imageInterval <= 0 || o.pause < 0 || o.stallTimeout < 0 {
-		return res, errors.New("-segment, -health-check and -image-interval must be positive and -pause and -stall-timeout must not be negative")
-	}
-
-	if err := o.rtsp.validate(); err != nil {
-		return res, err
+	if o.segment <= 0 || o.healthCheck <= 0 || o.pause < 0 || o.stallTimeout < 0 {
+		return res, errors.New("-segment and -health-check must be positive and -pause and -stall-timeout must not be negative")
 	}
 
 	if o.cameraSocket == "none" { // an empty variable means the default

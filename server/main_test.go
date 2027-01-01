@@ -3,11 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"net"
-	"net/http"
-	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -15,195 +10,6 @@ import (
 
 	"github.com/godbus/dbus/v5"
 )
-
-func TestImageCachePrunesOldest(t *testing.T) {
-	dir := t.TempDir()
-	ic, err := newImageCache(dir, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := ic.getLatest(); got != "waiting.jpg" {
-		t.Fatalf("initial latest = %q, want waiting.jpg", got)
-	}
-
-	var names []string
-	for i := 0; i < 3; i++ {
-		name, err := ic.addImage([]byte{byte(i)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		names = append(names, name)
-	}
-
-	if _, err := os.Stat(filepath.Join(dir, names[0])); !os.IsNotExist(err) {
-		t.Errorf("oldest image %s should have been removed from disk (stat err=%v)", names[0], err)
-	}
-	for _, n := range names[1:] {
-		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
-			t.Errorf("image %s should still exist: %v", n, err)
-		}
-	}
-	if len(ic.images) != 2 || ic.images[0] != names[1] || ic.images[1] != names[2] {
-		t.Errorf("cache images = %v, want %v", ic.images, names[1:])
-	}
-	if got := ic.getLatest(); got != names[2] {
-		t.Errorf("latest = %q, want %q", got, names[2])
-	}
-	if _, err := os.Stat(filepath.Join(dir, "waiting.jpg")); err != nil {
-		t.Errorf("waiting placeholder must never be pruned: %v", err)
-	}
-}
-
-func TestTXTRecords(t *testing.T) {
-	for _, ver := range []string{"0.1.0", "dev", "1.2.3-next"} {
-		t.Run(ver, func(t *testing.T) {
-			want := []string{"ver=" + ver, "proto=http", "path=/", "sse=/sse/image", "caps=stream,screencast"}
-			if got := txtStrings(txtRecords(ver, 0)); strings.Join(got, "|") != strings.Join(want, "|") {
-				t.Errorf("without RTSP: got %v, want %v", got, want)
-			}
-			want = append(want, "rtsp=8554")
-			if got := txtStrings(txtRecords(ver, 8554)); strings.Join(got, "|") != strings.Join(want, "|") {
-				t.Errorf("with RTSP: got %v, want %v", got, want)
-			}
-		})
-	}
-	if got := txtStrings(rtspTXTRecords()); strings.Join(got, "|") != "path=/" {
-		t.Errorf("rtspTXTRecords() = %v, want [path=/]", got)
-	}
-}
-
-func txtStrings(recs [][]byte) []string {
-	var out []string
-	for _, r := range recs {
-		out = append(out, string(r))
-	}
-	return out
-}
-
-func TestAdvertisedServices(t *testing.T) {
-	type svc struct {
-		typ  string
-		port int
-		rtsp bool // _snoopy._tcp carries rtsp=
-	}
-	tests := []struct {
-		name        string
-		httpAddr    string
-		rtspRunning bool
-		rtspAddr    string
-		want        []svc
-	}{
-		{"loopback, no rtsp", "127.0.0.1", false, "0.0.0.0", nil},
-		{"lan, no rtsp", "0.0.0.0", false, "0.0.0.0", []svc{{"_snoopy._tcp", 8900, false}}},
-		{"lan, rtsp enabled but not running", "0.0.0.0", false, "0.0.0.0", []svc{{"_snoopy._tcp", 8900, false}}},
-		{"lan, rtsp lan", "0.0.0.0", true, "0.0.0.0", []svc{{"_snoopy._tcp", 8900, true}, {"_rtsp._tcp", 8554, false}}},
-		{"loopback http, rtsp lan", "127.0.0.1", true, "", []svc{{"_rtsp._tcp", 8554, false}}},
-		{"lan http, rtsp loopback", "0.0.0.0", true, "::1", []svc{{"_snoopy._tcp", 8900, false}}},
-		{"both loopback", "localhost", true, "127.0.0.1", nil},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := advertisedServices("1.0.0", tt.httpAddr, 8900, tt.rtspRunning, tt.rtspAddr, 8554)
-			if len(got) != len(tt.want) {
-				t.Fatalf("got %d services %+v, want %+v", len(got), got, tt.want)
-			}
-			for i, w := range tt.want {
-				g := got[i]
-				hasRTSP := strings.Contains(strings.Join(txtStrings(g.txt), "|"), "rtsp=8554")
-				if g.typ != w.typ || g.port != w.port || hasRTSP != w.rtsp {
-					t.Errorf("service %d = %s:%d txt=%v, want %+v", i, g.typ, g.port, txtStrings(g.txt), w)
-				}
-				if g.typ == "_rtsp._tcp" && strings.Join(txtStrings(g.txt), "|") != "path=/" {
-					t.Errorf("_rtsp._tcp TXT = %v, want path=/", txtStrings(g.txt))
-				}
-			}
-		})
-	}
-}
-
-func TestIPSuffixFromAddrs(t *testing.T) {
-	cidr := func(s string) net.Addr {
-		ip, n, err := net.ParseCIDR(s)
-		if err != nil {
-			t.Fatal(err)
-		}
-		n.IP = ip
-		return n
-	}
-	tests := []struct {
-		name  string
-		addrs []net.Addr
-		want  string
-	}{
-		{"none", nil, ""},
-		{"loopback only", []net.Addr{cidr("127.0.0.1/8"), cidr("::1/128")}, ""},
-		{"skips loopback and ipv6", []net.Addr{cidr("127.0.0.1/8"), cidr("fe80::1/64"), cidr("192.168.1.42/24")}, "42"},
-		{"first ipv4 wins", []net.Addr{cidr("10.0.0.7/8"), cidr("192.168.1.42/24")}, "7"},
-		{"non-IPNet ignored", []net.Addr{&net.IPAddr{IP: net.ParseIP("10.1.1.1")}}, ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := ipSuffixFromAddrs(tt.addrs); got != tt.want {
-				t.Errorf("got %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestServeIndexHTML(t *testing.T) {
-	ic, err := newImageCache(t.TempDir(), 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	name := `alice <script>&"x"`
-	h := newHTTPHandler(ic, newSSEBroadcaster(), func() string { return name })
-
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
-		t.Errorf("Content-Type = %q, want text/html", ct)
-	}
-	body := rec.Body.String()
-	if !strings.Contains(body, "<h1>alice &lt;script&gt;&amp;&#34;x&#34;</h1>") {
-		t.Errorf("escaped service name not found in body")
-	}
-	if strings.Contains(body, "<script>&") {
-		t.Errorf("service name was injected unescaped")
-	}
-	if !strings.Contains(body, "width: 100%") {
-		t.Errorf("CSS width: 100%% missing from body")
-	}
-	if strings.Contains(body, "%!") {
-		t.Errorf("body contains fmt verb error sequence %%!")
-	}
-	if !strings.Contains(body, "new EventSource('/sse/image')") {
-		t.Errorf("SSE wiring missing from body")
-	}
-	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
-		t.Errorf("CORS header = %q, want *", got)
-	}
-
-	t.Run("unknown path is 404", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/nope", nil))
-		if rec.Code != http.StatusNotFound {
-			t.Errorf("status = %d, want 404", rec.Code)
-		}
-	})
-
-	t.Run("name changes are reflected", func(t *testing.T) {
-		name = "bob [42]"
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-		if !strings.Contains(rec.Body.String(), "<h1>bob [42]</h1>") {
-			t.Errorf("updated service name not rendered")
-		}
-	})
-}
 
 // fakeScreencaster records calls and simulates GNOME Shell's rule that a
 // client may only have one recording at a time.
@@ -478,9 +284,9 @@ func TestBuildVersion(t *testing.T) {
 
 func TestEnvName(t *testing.T) {
 	for name, want := range map[string]string{
-		"addr":             "SNOOPY_ADDR",
-		"health-check":     "SNOOPY_HEALTH_CHECK",
-		"image-cache-size": "SNOOPY_IMAGE_CACHE_SIZE",
+		"out":             "SNOOPY_OUT",
+		"health-check":    "SNOOPY_HEALTH_CHECK",
+		"keep-recordings": "SNOOPY_KEEP_RECORDINGS",
 	} {
 		if got := envName(name); got != want {
 			t.Errorf("envName(%q) = %q, want %q", name, got, want)
@@ -490,28 +296,24 @@ func TestEnvName(t *testing.T) {
 
 func TestEnvDefaults(t *testing.T) {
 	vars := map[string]string{
-		"SNOOPY_ADDR":             "0.0.0.0",
-		"SNOOPY_PORT":             " 9000 ",
-		"SNOOPY_SEGMENT":          "5m",
-		"SNOOPY_TEMPLATE":         "", // empty counts as unset
-		"SNOOPY_IMAGE_INTERVAL":   "soon",
-		"SNOOPY_IMAGE_CACHE_SIZE": "lots",
+		"SNOOPY_CAMERA_SOCKET":   " none ",
+		"SNOOPY_SEGMENT":         "5m",
+		"SNOOPY_TEMPLATE":        "", // empty counts as unset
+		"SNOOPY_HEALTH_CHECK":    "soon",
+		"SNOOPY_KEEP_RECORDINGS": "some",
 	}
 	lookup := func(k string) (string, bool) { v, ok := vars[k]; return v, ok }
 
 	t.Run("valid and unset", func(t *testing.T) {
 		env := newEnvDefaults(lookup)
-		if got := env.string("addr", "127.0.0.1"); got != "0.0.0.0" {
-			t.Errorf("addr = %q, want 0.0.0.0", got)
+		if got := env.string("camera-socket", "/run/s"); got != "none" {
+			t.Errorf("camera-socket = %q, want none", got)
 		}
 		if got := env.string("template", "screen-%d-%t.webm"); got != "screen-%d-%t.webm" {
 			t.Errorf("template = %q, want built-in default", got)
 		}
 		if got := env.string("out", ""); got != "" {
 			t.Errorf("out = %q, want empty", got)
-		}
-		if got := env.int("port", 8900); got != 9000 {
-			t.Errorf("port = %d, want 9000", got)
 		}
 		if got := env.duration("segment", 30*time.Minute); got != 5*time.Minute {
 			t.Errorf("segment = %s, want 5m", got)
@@ -526,40 +328,20 @@ func TestEnvDefaults(t *testing.T) {
 
 	t.Run("invalid", func(t *testing.T) {
 		env := newEnvDefaults(lookup)
-		if got := env.duration("image-interval", 5*time.Second); got != 5*time.Second {
-			t.Errorf("image-interval = %s, want fallback 5s", got)
+		if got := env.duration("health-check", 5*time.Second); got != 5*time.Second {
+			t.Errorf("health-check = %s, want fallback 5s", got)
 		}
-		if got := env.int("image-cache-size", 100); got != 100 {
-			t.Errorf("image-cache-size = %d, want fallback 100", got)
+		if !env.bool("keep-recordings", true) {
+			t.Error("keep-recordings = false, want fallback true")
 		}
 		err := env.err()
 		if err == nil {
 			t.Fatal("err() = nil, want parse errors")
 		}
-		for _, want := range []string{`SNOOPY_IMAGE_INTERVAL="soon"`, `SNOOPY_IMAGE_CACHE_SIZE="lots"`} {
+		for _, want := range []string{`SNOOPY_HEALTH_CHECK="soon"`, `SNOOPY_KEEP_RECORDINGS="some"`} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("err() = %q, want it to mention %s", err, want)
 			}
 		}
 	})
-}
-
-func TestShouldAdvertise(t *testing.T) {
-	for addr, want := range map[string]bool{
-		"127.0.0.1":    false,
-		"127.0.1.1":    false,
-		"::1":          false,
-		"[::1]":        false,
-		"localhost":    false,
-		"LocalHost":    false,
-		"0.0.0.0":      true,
-		"::":           true,
-		"":             true,
-		"192.168.1.10": true,
-		"myhost.lan":   true,
-	} {
-		if got := shouldAdvertise(addr); got != want {
-			t.Errorf("shouldAdvertise(%q) = %v, want %v", addr, got, want)
-		}
-	}
 }

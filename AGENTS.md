@@ -5,7 +5,7 @@
 # Notes for contributors and agents
 
 `README.md` is the single user-facing document (what Snoopy is, install,
-flags, endpoints, security, mobile app, release secrets). This file covers how
+flags, security, upgrading). This file covers how
 the repository is put together and the conventions to follow. Do not
 duplicate README content here.
 
@@ -14,15 +14,14 @@ duplicate README content here.
 | Path | What lives there |
 | --- | --- |
 | `server/` | Go module root (`go.mod`, `main.go`, tests, `.golangci.yml`, all units and example configs); one module, four binaries |
-| `server/main.go` | `realMain`/`run`, Avahi advertisement (pure `advertisedServices`, `txtRecords`; one entry group), capture loop (publishes the follower's newest frame to the page and a `frameHub`), image cache, HTTP handlers (`newHTTPHandler`) |
+| `server/main.go` | `realMain`/`run` (session bus connections), `record` (everything else, with `screencaster` and `sessionEvents` injected), `feedCamera` (follower, sender and stale monitor; only with a camera socket) |
 | `server/follow.go` | `frameFollower`: one ffmpeg per segment decodes the growing recording for the live view; reopens a replaced file |
 | `server/mp4tail.go` | `tailRecording`/`tailMP4`: feeds a growing recording to that ffmpeg's pipe, with MP4 fragments put index first |
 | `server/stale.go` | `staleMonitor`: warns when the recording grows but the live picture does not change |
-| `server/rtspstart.go`, `server/advertise.go` | `rtspStarter` (RTSP start with retries in the background), `advertiser` (updates the mDNS records when RTSP starts late) |
-| `server/rtsp.go` | Optional RTSP stream: `rtspConfig`, `frameHub`, encoder selection (`parseEncoders`, `encoderCandidates`), `ffmpegArgs`, access-unit splitters, supervised encoder (`rtspStreamer.supervise`), gortsplib server handler |
-| `server/config.go` | Flags and their `SNOOPY_*` env defaults (`envDefaults`, incl. `bool`), managed mode (`loadManagedFile`, pure `resolveConfig`) |
+| `server/config.go` | Flags and their `SNOOPY_*` env defaults (`envDefaults`, incl. `bool`), managed mode (`loadManagedFile`, pure `resolveConfig`), settings that no longer exist (`removedFlags`) |
 | `server/record.go` | Screencast loop (`recordLoop`, `recorder.begin`/`answered`, `screencaster`), restart/backoff and stall detection |
 | `server/cleanup.go` | `cleaner` and `savedLog`: with `-keep-recordings=false`, deletes a recording once snoopy-camera has reported all of it as saved |
+| `server/oldpictures.go` | `removeOldPictures`: at startup, in the background, deletes the web page's pictures that versions before 0.7.0 left in `~/.cache/snoopy/images`; only names they used |
 | `server/events.go` | Session events (`sessionEvents`): lock/unlock, resume, screencast `Error`, from D-Bus signals |
 | `server/greeter.go` | Session check at startup: greeter-only or text-only (`tty`) sessions mean exit 0 (pure `greeterOnly`/`textOnly`/`skipReason` over `userSessionSource`, backed by `internal/attest/logind`) |
 | `server/snoopy.service` | systemd **user** unit, installed to `/usr/lib/systemd/user/`; reads optional `EnvironmentFile`s `/etc/snoopy/snoopy.conf` and `%h/.config/snoopy/snoopy.conf` |
@@ -43,7 +42,7 @@ duplicate README content here.
 | `server/snoopy-hub.service` | systemd **system** unit (`DynamicUser=yes`, `CAP_NET_BIND_SERVICE` only), installed to `/usr/lib/systemd/system/`, never enabled by the package |
 | `server/hub.conf.example` | Commented `SNOOPY_HUB_*` settings; packaged to `/usr/share/doc/snoopy/` and at the tarball root; every flag must appear in it (tested) |
 | `server/cmd/snoopy-camera/` | Camera CLI (`realMain`, `-version`); exit 0 on signal/-help/-version, 1 runtime error, 2 usage/config error |
-| `server/internal/camera/` | Camera config (`SNOOPY_CAMERA_*`, `ParseConfig`), `source` (frame socket, newest picture per uid), `director` (what is shown: screen, slate or dashboard; motion), `webAPI` (the picture for snoopy-hub, same routes as the recorder), `advertise` (Avahi), `store` (saved video), `metrics`/`dashboard` (the idle picture), picture fitting and stamping, supervised H.264 encoder, RTSP server, `Run` |
+| `server/internal/camera/` | Camera config (`SNOOPY_CAMERA_*`, `ParseConfig`), `source` (frame socket, newest picture per uid), `director` (what is shown: screen, slate or dashboard; motion), `webAPI` (the picture for snoopy-hub: `/sse/image`, `/images/`), `advertise` (Avahi: `_snoopy._tcp` for the hub, `_rtsp._tcp` for VLC; what to announce is the pure `services`), `store` (saved video), `metrics`/`dashboard` (the idle picture), picture fitting and stamping, supervised H.264 encoder, RTSP server, `Run` |
 | `server/internal/camera/frames` | Frame socket protocol and `Sender`, the recorder's side of it |
 | `server/internal/camera/onvif` | ONVIF device, media and PullPoint event services, WS-UsernameToken and HTTP Digest sign-in, WS-Discovery |
 | `server/internal/digest` | HTTP Digest shared by snoopy-camera (server) and snoopy-hub (`Transport`, client) |
@@ -55,10 +54,9 @@ duplicate README content here.
 | `docs/attestation.md` | Attestor threat model, checks, states, **normative heartbeat protocol**, runbook; packaged to `/usr/share/doc/snoopy/` |
 | `scripts/` | nfpm post-install (prints how to enable; never enables) / pre-remove (global disable on erase) scripts |
 | `.goreleaser.yaml` | Release build (`dir: server`, builds `snoopy`, `snoopy-attest`, `snoopy-hub` and `snoopy-camera`): tar.gz, rpm, deb; changelog disabled |
-| `mobile/` | Flutter app; platforms: android, ios, macos. Code in `mobile/lib/{models,screens,services,widgets}` |
-| `assets/`, `mobile/assets/` | Images, stored in Git LFS (CI checkouts use `lfs: true`) |
-| `.github/workflows/` | `server.yml`, `mobile.yml` (CI), `release.yml` (tag-driven release) |
-| `renovate.json` | Renovate dependency updates (gomod, pub, gradle, GitHub Actions, Flutter version) |
+| `assets/` | Images, stored in Git LFS (CI checkouts use `lfs: true`) |
+| `.github/workflows/` | `server.yml` (CI), `release.yml` (tag-driven release) |
+| `renovate.json` | Renovate dependency updates (gomod, GitHub Actions) |
 
 ## Build and test
 
@@ -76,8 +74,8 @@ go run ./cmd/snoopy-hub -version
 go run ./cmd/snoopy-camera -version
 ```
 
-Running the server for real needs a GNOME Shell session on the D-Bus session
-bus; tests must not depend on one. Use `-addr 127.0.0.1` when trying it out.
+Running the recorder for real needs a GNOME Shell session on the D-Bus session
+bus; tests must not depend on one.
 `snoopy-attest check` needs root on a real desktop; tests never do.
 
 System tests (run from `systemtest/`; need ffmpeg, not a desktop):
@@ -87,16 +85,6 @@ go vet -tags system ./...
 ./run-local.sh
 ```
 
-Mobile (run from `mobile/`):
-
-```bash
-flutter pub get
-dart format --set-exit-if-changed .
-flutter analyze --fatal-infos
-flutter test
-flutter build apk --debug
-```
-
 Packages: `goreleaser check` and
 `goreleaser release --snapshot --clean --skip=publish` from the repo root.
 
@@ -104,6 +92,18 @@ CI mirrors these commands; keep them passing locally before pushing.
 
 ## Conventions
 
+- **The recorder owns no network ports; only host services do.** `snoopy` runs
+  once for every logged-in user, so it must not listen on a port or socket,
+  advertise anything, or use a path that users share: two people can be logged
+  in, and whatever the second cannot have would end their recording
+  (`TestTwoRecordersShareNothing`). What exists once per computer belongs to a
+  system service (`snoopy-camera`), and the recorder is only ever its client.
+  Nothing outside the session bus and the output directory may make it exit.
+- **Removed settings** (`removedFlags` in `server/config.go`): a setting that
+  goes away is ignored with one startup warning that names it, never its value,
+  in managed and unmanaged mode, so that an upgraded desktop goes on recording
+  with the configuration file it has. Keep the variables in that list for good;
+  the flags may go after a release.
 - **Conventional Commits** (`feat:`, `fix:`, `sec:`, `perf:`, `docs:`,
   `test:`, `ci:`, `chore:`). Release notes are generated by GitHub
   (`gh release create --generate-notes`), not by GoReleaser.
@@ -146,8 +146,7 @@ CI mirrors these commands; keep them passing locally before pushing.
 - **Exit codes**: `realMain` returns 0 on SIGINT/SIGTERM, in a
   display-manager greeter session and for a user with only text sessions
   (see below), 1 on errors
-  (including D-Bus loss, after stopping the screencast and withdrawing the
-  Avahi record via deferred cleanup) and 2 on invalid flags or `SNOOPY_*`
+  (including D-Bus loss, after stopping the screencast) and 2 on invalid flags or `SNOOPY_*`
   values. Do not call
   `os.Exit` or `log.Fatal` inside `run`; it would skip the cleanup.
   `Restart=on-failure` in the user unit relies on the status-1 exit, so
@@ -162,7 +161,7 @@ CI mirrors these commands; keep them passing locally before pushing.
      are a drop-in for the administrator (documented in README).
   2. `realMain` asks logind (system bus, `ListSessions` filtered by our uid;
      a user-manager service is not in a session scope, so never
-     `GetSessionByPID`) before HTTP, RTSP, Avahi or recording start. If the
+     `GetSessionByPID`) before recording starts. If the
      uid has at least one session other than `manager*`/`background*`/`none`
      and all of those are class `greeter`, it logs one line and returns 0.
      The decision is the pure `greeterOnly` over `userSessionSource`, tested
@@ -204,11 +203,9 @@ CI mirrors these commands; keep them passing locally before pushing.
   the pure `resolveConfig` (unit-tested with synthetic uid/mode); the file is
   parsed with `snoopy/internal/envfile` from the opened descriptor. Keep both
   `EnvironmentFile=` lines in the unit.
-- **Loopback by default**: `-addr` defaults to `127.0.0.1`. `shouldAdvertise`
-  skips the Avahi advertisement for loopback binds (`127.0.0.0/8`, `::1`,
-  `localhost`); exposing on the LAN is `SNOOPY_ADDR=0.0.0.0` in a conf file.
 - **Live view** (`server/follow.go`): the record loop names the file to
-  follow (`loopConfig.onRecording`, `currentRecording`). Never look for the
+  follow (`loopConfig.onRecording`, `currentRecording`). Its only consumer is
+  snoopy-camera: with `SNOOPY_CAMERA_SOCKET=none` nothing is decoded. Never look for the
   newest file in the directory: it may be from an earlier login and would be
   shown and saved as live. The recording is WebM or MP4 depending
   on GNOME's pipeline, so test both. GNOME may delete a segment and create it
@@ -227,26 +224,10 @@ CI mirrors these commands; keep them passing locally before pushing.
 - **Stale picture** (`server/stale.go`): `staleMonitor` logs once per spell
   and once on recovery; clock, stat, frame and lock state are injected. The
   lock state comes from the record loop (`loopConfig.onLocked`).
-- **RTSP stream** (`server/rtsp.go`, off unless `-rtsp`): optional, and it
-  must never take recording down or hold it up. `rtspStarter` starts it in
-  the background: an `rtspPermanentError` (no ffmpeg, no encoder) is logged
-  and leaves it off, anything else (probe timeout, busy port) is retried with
-  backoff and logged once. `run` waits `rtspStartGrace` for the first attempt
-  so that normally one mDNS registration covers everything; a later start
-  goes through `advertiser.RTSPStarted`. Invalid settings still exit 2. One `ffmpeg` child (image2pipe JPEG in,
-  `m4v`/`h264` elementary stream out) is supervised with backoff and killed
-  through the deferred `Close`; snoopy splits its output at start codes and
-  packetises it with gortsplib onto its own `ServerStream` (kept across
-  encoder restarts while the codec parameters match). Nobody may publish
-  (ANNOUNCE is refused). `OnRequest` maps every URL to one canonical path so
-  `rtsp://host:port` works for VLC's mDNS module; digest checks use the
-  original URL. The password is applied after flag parsing so `-help` never
-  shows it, and it must never appear in logs or errors. What gets announced
-  is the pure `advertisedServices` (unit-tested); integration tests use the
-  real ffmpeg/ffprobe and skip without them (CI installs ffmpeg).
 - **Camera (`snoopy-camera`)**: a system service, so that the camera exists
   from boot and its password is out of the user's reach. The recorder only
-  offers pictures (`frames.Sender`; without the service it just retries), and
+  offers pictures (`frames.Sender`; without the service it retries, with one
+  log line per spell), and
   must never be held up or stopped by it. Who is shown is decided by logind's
   active session on `seat0` and the sender's `SO_PEERCRED` uid, never by what
   a sender says. The picture size, frame rate, H.264 parameters, UUID and
@@ -262,8 +243,8 @@ CI mirrors these commands; keep them passing locally before pushing.
   and skip unless the environment names a camera. Never commit a real host
   name, address, user name or password.
 - **Version**: injected at link time (`-X main.version=...`, plus `commit`
-  and `date`); `snoopy -version` prints it and the same value is advertised
-  in the mDNS TXT record `ver=`. Clients must treat `ver` as informational
+  and `date`); `snoopy -version` prints it, and `snoopy-camera` advertises the
+  same value in the mDNS TXT record `ver=`. Clients must treat `ver` as informational
   and not compare it to a fixed value. A `snoopy-camera` built from a checkout
   without it says `dev-<revision>[-dirty]` (pure `versionFrom`); ONVIF reports
   the same value as `FirmwareVersion`, with the fixed
@@ -328,10 +309,6 @@ A single `vX.Y.Z` tag releases the whole monorepo:
 2. GoReleaser appends the server artifacts and install instructions to that
    release (`release.mode: append`); its own changelog is disabled so the
    notes are not duplicated.
-3. The `android` job then builds the APK with `--build-name` from the tag and
-   uploads `snoopy_<version>_android.apk` to the same release. It signs with
-   the `ANDROID_*` secrets when present (see README), otherwise the APK is
-   debug-signed.
 
 Pre-1.0, minor versions may change flags and endpoints; call this out in the
 commit message (`feat!:` / `BREAKING CHANGE:`).

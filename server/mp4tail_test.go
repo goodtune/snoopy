@@ -253,7 +253,7 @@ func mp4Codec(t *testing.T) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parseEncoders(string(out))["libx264"] {
+	if strings.Contains(string(out), " libx264 ") {
 		return []string{"-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency"}
 	}
 	return []string{"-c:v", "mpeg4"}

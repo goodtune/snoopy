@@ -21,10 +21,9 @@ Enable it for your user (run as that user, not root):
   systemctl --user enable --now snoopy.service
 Or enable it for every user on this machine:
   sudo systemctl --global enable snoopy.service
-It binds 127.0.0.1 by default; see /usr/share/doc/snoopy/snoopy.conf.example
-to expose it on the LAN for the mobile app.
+It only records. To watch the screen over the network (live view, RTSP, video
+recorders), see /usr/share/doc/snoopy/camera.md to set up snoopy-camera.service.
 Supervised desktops (KProxy): see /usr/share/doc/snoopy/attestation.md to set up snoopy-attest.service.
 Web index of every screen on the LAN: see /usr/share/doc/snoopy/hub.md to set up snoopy-hub.service.
-The screen as a camera in a video recorder: see /usr/share/doc/snoopy/camera.md to set up snoopy-camera.service.
 MSG
 exit 0
