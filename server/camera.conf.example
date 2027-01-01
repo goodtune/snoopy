@@ -75,6 +75,22 @@
 # SNOOPY_CAMERA_SOCKET in the recorder's settings too: it is the same name.
 #SNOOPY_CAMERA_SOCKET=/run/snoopy-camera/frames.sock
 
+# Work out on this computer what is on the screen (gaming, terminal,
+# web_browsing, software_development, office_productivity, video_playback,
+# messaging, desktop or unknown) and count it in the metrics below. Off by
+# default. It needs a model, which is not included: see "Activity
+# classification" in /usr/share/doc/snoopy/camera.md.
+#SNOOPY_CAMERA_ACTIVITY=0
+# How often to look (at least 1s).
+#SNOOPY_CAMERA_ACTIVITY_INTERVAL=5s
+# The model's directory, and the library that runs it.
+#SNOOPY_CAMERA_ACTIVITY_MODEL=/usr/local/share/snoopy/activity
+#SNOOPY_CAMERA_ACTIVITY_LIBRARY=/usr/lib/snoopy/libonnxruntime.so
+# How sure it has to be, from 0 to 1: the least probability of an activity,
+# and how far ahead of the next one. Otherwise the screen counts as unknown.
+#SNOOPY_CAMERA_ACTIVITY_THRESHOLD=0.6
+#SNOOPY_CAMERA_ACTIVITY_MARGIN=0.3
+
 # Telemetry (optional; see /usr/share/doc/snoopy/telemetry.md): metrics, logs
 # and traces for an OpenTelemetry collector, for example Grafana Alloy on this
 # computer. Off until an endpoint is set. Other standard OTEL_* variables work

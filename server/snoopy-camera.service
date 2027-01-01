@@ -49,7 +49,9 @@ Nice=5
 # --- Sandbox ---
 # Needs: the system D-Bus socket, /etc/machine-id, ffmpeg, TCP and UDP on
 # the LAN, and netlink to list network interfaces. MemoryDenyWriteExecute=
-# is left out because ffmpeg's scaler and codecs may generate code. Do not
+# is left out because ffmpeg's scaler and codecs may generate code. Activity
+# classification, if on, reads /usr/lib/snoopy and /usr/local/share/snoopy;
+# a model under /home cannot be seen. Do not
 # set PrivateUsers= (users would no longer be told apart) or ProcSubset=pid.
 ProtectSystem=strict
 ProtectHome=yes

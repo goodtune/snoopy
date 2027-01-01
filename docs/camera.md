@@ -76,6 +76,115 @@ from up to a minute at either end. It keeps a recording if the camera was not
 running, the disk was full or the picture did not arrive, and never touches
 recordings from before it started.
 
+## Activity classification
+
+The camera can work out roughly what the screen is being used for, and count
+it in its [metrics](telemetry.md#camera). This is **off by default**, and
+everything happens on the computer itself: no picture, and no description of
+one, is sent anywhere or written to the log.
+
+| Activity | The screen shows |
+| --- | --- |
+| `gaming` | A game |
+| `terminal` | A terminal |
+| `web_browsing` | A web browser |
+| `software_development` | A code editor or IDE |
+| `office_productivity` | A document, spreadsheet, presentation, calendar or e-mail |
+| `video_playback` | A film or video |
+| `messaging` | A chat |
+| `desktop` | No application in use: the wallpaper, or a file manager |
+| `unknown` | Something else, or nothing that the model is sure about |
+
+Every five seconds the camera compares the picture that it shows with
+descriptions of these activities, using an image model of the CLIP family. If
+none fits well, or two fit about equally well, the answer is `unknown`. While
+the screen is locked or there is no picture, nothing is classified. If the
+screen has not changed (apart from something as small as the clock), the last
+answer is counted again without running the model, so the counter's share of an
+activity is its share of the time.
+
+Expect mistakes. Nobody trained the model on screens: it knows what its authors
+found on the web. It sees only the middle of a wide screen, reduced to about
+256 pixels square, so it recognises the look of an application, not what it
+says. It confuses a chat, a mail program and a web page that look alike, and a
+browser showing a video can be either. Use it for a trend over hours, never as
+proof of what someone did.
+
+### Turn it on
+
+1. **Get a model.** None is included, because of the licences: see below. Put
+   a model directory (`model.json` and the image encoder) in
+   `/usr/local/share/snoopy/activity`, owned by root and readable by everyone.
+2. Set `SNOOPY_CAMERA_ACTIVITY=1` in `/etc/snoopy/camera.conf`, and a
+   [collector](telemetry.md#turn-it-on) for the metrics.
+3. `sudo systemctl restart snoopy-camera.service`. The log says
+   `classifying the screen every 5s with ...`, or why it does not.
+
+Without the model or the library, or if they do not work, the log has one
+warning and the camera works as usual.
+
+### Models and their licences
+
+Any CLIP-family model with an image encoder in ONNX format will do. Read its
+licence first; you are the one who uses it.
+
+| Model | Licence | |
+| --- | --- | --- |
+| MobileCLIP2-S0 (Apple) | [Apple ML Research Model](https://huggingface.co/apple/MobileCLIP2-S0/blob/main/LICENSE) | Only for "non-commercial scientific research and academic development activities"; explicitly not for "product development or use in any commercial product or service". Running this camera at home is not research, so Snoopy neither includes nor downloads it |
+| [TinyCLIP ViT-40M/32](https://huggingface.co/wkcn/TinyCLIP-ViT-40M-32-Text-19M-LAION400M) (Microsoft) | MIT | Tested, 159 MB. Terminals and dark code editors look alike to it |
+| [CLIP ViT-B/32](https://github.com/openai/CLIP) (OpenAI) | MIT | Tested, 352 MB, the most accurate. Its [model card](https://github.com/openai/CLIP/blob/main/model-card.md) calls any deployed use, and surveillance in particular, out of scope |
+
+The model directory is made once, on any computer with Go, gcc and the model's
+image and text encoders, from a checkout of Snoopy:
+
+```bash
+cd server
+go run -tags onnx ./internal/camera/activity/cmd/gen-embeddings \
+  -library /usr/lib/snoopy/libonnxruntime.so \
+  -image vision_model.onnx -text text_model.onnx \
+  -preprocessor preprocessor_config.json -vocab vocab.json -merges merges.txt \
+  -name 'TinyCLIP ViT-40M/32' -license MIT -logit-scale 50 -out activity
+sudo cp -r activity /usr/local/share/snoopy/
+```
+
+The files have these names in the ONNX exports on Hugging Face. Where one file
+holds both encoders (`model.onnx`), take them apart with
+`onnx.utils.extract_model`: from `pixel_values` to `image_embeds`, and from
+`input_ids` and `attention_mask` to `text_embeds`. The logit scale is part of
+the model: 50 for TinyCLIP, 100 for most others.
+
+`model.json` holds the image encoder's checksum and what the descriptions mean
+to this model; the text encoder is not needed afterwards.
+
+### The library
+
+The packages install Microsoft's [ONNX Runtime](https://onnxruntime.ai) 1.28.0
+(MIT licence, `/usr/share/licenses/snoopy/onnxruntime/`) as
+`/usr/lib/snoopy/libonnxruntime.so`. It is loaded only if classification is on.
+Microsoft's Linux builds from 1.29 on report usage to Microsoft unless told not
+to; 1.28.0 has no code for that. The camera also sets
+`ORT_DISABLE_TELEMETRY=1`, in case you configure another library.
+
+From the tarball, install `onnxruntime/libonnxruntime.so` there yourself. A
+`snoopy-camera` that you build without `-tags onnx` cannot classify, and says
+so if it is asked to.
+
+### What it costs
+
+Measured on one 2.1 GHz Xeon (Sapphire Rapids) core, with a 1920x1080 picture:
+
+| Model | Processor time for each classification | Average at `5s` | Memory |
+| --- | --- | --- | --- |
+| TinyCLIP ViT-40M/32 | 0.05 s | 1% of one core | 260 MB more |
+| CLIP ViT-B/32 | 0.1 s | 2% of one core | 480 MB more |
+
+Of that, 5 ms prepare the picture. On a processor with 20 threads, 1% of one
+core is 0.05% of the whole. The camera without it takes about 5% of a core,
+mostly for the video. The model runs in one thread and never keeps one busy
+while it waits. If a classification takes longer than the interval, samples are
+skipped, not queued. A still or locked screen costs next to nothing, but the
+memory stays in use.
+
 ## Install and enable
 
 The snoopy packages install the camera but do not enable it. It needs
@@ -190,6 +299,12 @@ Flag, then environment, then default. systemd reads the environment from
 | `-stale-after` | `SNOOPY_CAMERA_STALE_AFTER` | `3m` | When to say that Snoopy isn't recording, if the recorder runs but sends nothing |
 | `-mac` | `SNOOPY_CAMERA_MAC` | the interface's | MAC address to report; set it on a computer that changes between wired and wireless |
 | `-socket` | `SNOOPY_CAMERA_SOCKET` | `/run/snoopy-camera/frames.sock` | Where the recorder sends pictures |
+| `-activity` | `SNOOPY_CAMERA_ACTIVITY` | `false` | [Classify](#activity-classification) what is on the screen |
+| `-activity-interval` | `SNOOPY_CAMERA_ACTIVITY_INTERVAL` | `5s` | How often; at least `1s` |
+| `-activity-model` | `SNOOPY_CAMERA_ACTIVITY_MODEL` | `/usr/local/share/snoopy/activity` | Directory with the model |
+| `-activity-library` | `SNOOPY_CAMERA_ACTIVITY_LIBRARY` | `/usr/lib/snoopy/libonnxruntime.so` | ONNX Runtime, as installed by the packages |
+| `-activity-threshold` | `SNOOPY_CAMERA_ACTIVITY_THRESHOLD` | `0.6` | Least probability (0-1) of an activity |
+| `-activity-margin` | `SNOOPY_CAMERA_ACTIVITY_MARGIN` | `0.3` | Least distance (0-1) to the second most probable one |
 
 ## Security
 
@@ -205,6 +320,9 @@ Flag, then environment, then default. systemd reads the environment from
   as *Snoopy isn't recording*. To enforce recording, see
   [attestation.md](attestation.md).
 - The service runs as an unprivileged dynamic user in a systemd sandbox.
+- [Activity classification](#activity-classification) is off unless you turn it
+  on. What someone does on their computer is personal: tell them, and mind who
+  can see the metrics.
 
 ## Troubleshooting
 
@@ -216,6 +334,7 @@ Flag, then environment, then default. systemd reads the environment from
 | *Snoopy isn't recording* while someone is logged in | `journalctl --user -u snoopy` as that user |
 | The service stops with status 2 | A setting is missing or wrong; the log names it |
 | `ffmpeg has no usable H.264 encoder` | Fedora: `sudo dnf install openh264`; or an ffmpeg with `libx264` |
+| `activity classification is off` | The rest of the line says why: usually there is no model in `SNOOPY_CAMERA_ACTIVITY_MODEL` |
 
 To check it without a video recorder:
 

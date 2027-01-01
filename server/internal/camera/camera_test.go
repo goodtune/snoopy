@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"snoopy/internal/attest/logind"
+	"snoopy/internal/camera/activity"
 	"snoopy/internal/camera/frames"
 	"snoopy/internal/digest"
 	"snoopy/internal/telemetry"
@@ -39,12 +40,19 @@ func TestParseConfig(t *testing.T) {
 	c, err := ParseConfig(envOf(map[string]string{
 		"SNOOPY_CAMERA_USER": "viewer", "SNOOPY_CAMERA_PASSWORD": "hunter2", "SNOOPY_CAMERA_NAME": "Desk",
 		"SNOOPY_CAMERA_SIZE": "1280x720", "SNOOPY_CAMERA_FPS": "2", "SNOOPY_CAMERA_DISCOVERY": "no",
+		"SNOOPY_CAMERA_ACTIVITY": "yes", "SNOOPY_CAMERA_ACTIVITY_INTERVAL": "10s",
 	}), []string{"-fps", "3"}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.Width != 1280 || c.Height != 720 || c.FPS != 3 || c.Discovery || c.Name != "Desk" || c.Password != "hunter2" || c.ONVIFPort != 8000 {
 		t.Errorf("config: %+v", c)
+	}
+	if !c.Activity || c.ActivityInterval != 10*time.Second || c.ActivityLimits != activity.DefaultLimits {
+		t.Errorf("activity: %+v", c)
+	}
+	if c, err := ParseConfig(envOf(signIn), nil, io.Discard); err != nil || c.Activity || c.ActivityInterval != 5*time.Second {
+		t.Errorf("activity by default: %+v, %v", c, err)
 	}
 	for _, args := range [][]string{
 		{"-size", "big"},
@@ -55,6 +63,12 @@ func TestParseConfig(t *testing.T) {
 		{"-motion-percent", "0"},
 		{"-motion-percent", "NaN"},
 		{"-stale-after", "1s"},
+		{"-activity-interval", "999ms"},
+		{"-activity-threshold", "1.1"},
+		{"-activity-threshold", "NaN"},
+		{"-activity-margin", "-0.1"},
+		{"-activity-model", "models"},
+		{"-activity-library", ""},
 		{"extra"},
 	} {
 		if _, err := ParseConfig(envOf(signIn), args, io.Discard); err == nil {
@@ -244,6 +258,10 @@ func TestDirectorShowsOnlyTheUserOnTheScreen(t *testing.T) {
 		}
 		if got := step(); got != tt.want {
 			t.Errorf("%s: shows %q, want %q", tt.name, got, tt.want)
+		}
+		// Only what is live may be classified.
+		if f := d.screen.Load(); (f != nil) != (tt.want == "") || f != nil && f.ID != src.seq {
+			t.Errorf("%s: to classify: %+v", tt.name, f)
 		}
 	}
 	if !motionNow {
@@ -449,6 +467,7 @@ func TestCamera(t *testing.T) {
 	cfg.Socket = filepath.Join(dir, "frames.sock")
 	cfg.VideoDir = filepath.Join(dir, "video")
 	cfg.stateDir = dir
+	cfg.Activity, cfg.ActivityModel = true, dir // there is no model: nothing else may suffer
 	cfg.machineID = filepath.Join(dir, "machine-id")
 	if err := os.WriteFile(cfg.machineID, []byte("0123456789abcdef0123456789abcdef"), 0o600); err != nil {
 		t.Fatal(err)

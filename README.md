@@ -82,8 +82,10 @@ and `attestation.md` under `/usr/share/doc/snoopy/`), the optional
 `/usr/lib/systemd/system/snoopy-hub.service`, `hub.conf.example` and
 `hub.md` under `/usr/share/doc/snoopy/`) and the optional
 [snoopy-camera](#watch-the-screen-snoopy-camera)
-(`/usr/bin/snoopy-camera`, its system unit, `camera.conf.example` and
-`camera.md`). They do
+(`/usr/bin/snoopy-camera`, its system unit, `camera.conf.example`,
+`camera.md` and, for its optional activity classification,
+`/usr/lib/snoopy/libonnxruntime.so`). `snoopy-camera` needs glibc 2.34 or later
+(Fedora 35, Debian 12, Ubuntu 22.04); the others need no libraries. They do
 **not** enable any of these services; that is the administrator's or user's choice. The
 unit is `WantedBy=` and `PartOf=graphical-session.target`, so once enabled it
 starts and stops with your GNOME session (not on SSH or TTY logins).
@@ -319,6 +321,11 @@ sudo systemctl enable --now snoopy-camera.service
 | 8555/tcp | RTSP, for example `rtsp://HOST:8555/` in VLC |
 | 3702/udp | ONVIF discovery |
 
+It can also count what the screen is used for (gaming, web browsing, messaging
+and so on), worked out on the computer itself. That is off by default and needs
+a model of your own: see
+[activity classification](docs/camera.md#activity-classification).
+
 See [docs/camera.md](docs/camera.md) for adopting it in a video recorder, the
 settings, firewall, security notes and troubleshooting.
 
@@ -430,7 +437,8 @@ golangci-lint run              # config in server/.golangci.yml
 against a real desktop: see [`systemtest/README.md`](systemtest/README.md).
 
 **Packages** locally: `goreleaser release --snapshot --clean --skip=publish`
-from the repository root writes the tarballs, rpm and deb to `dist/`.
+from the repository root writes the tarballs, rpm and deb to `dist/`. It needs
+gcc, and its cross compiler for arm64 (`gcc-aarch64-linux-gnu`).
 
 CI (`.github/workflows/`) runs gofmt, vet, tests, golangci-lint, govulncheck,
 the system tests and a GoReleaser snapshot. Dependencies are kept current by
