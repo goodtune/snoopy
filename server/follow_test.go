@@ -180,6 +180,23 @@ func TestFollowerSwitchesSegmentsAndNeverGoesBack(t *testing.T) {
 	}
 }
 
+// A recording that starts on a still screen has few frames far apart, from
+// which ffmpeg guesses a frame rate that is too low for the later ones.
+func TestFollowerKeepsGoingAfterAStillStart(t *testing.T) {
+	dir := t.TempDir()
+	rec := filepath.Join(dir, "rec.mp4")
+	times := "eq(N,1)*7.9+eq(N,2)*8.95+eq(N,3)*10+eq(N,4)*11.02+eq(N,5)*12.05"
+	ff(t, "-f", "lavfi", "-i", "testsrc=s=320x240:r=1", "-frames:v", "6",
+		"-vf", "settb=1/1000,setpts='("+times+")/TB'", "-fps_mode", "passthrough", "-enc_time_base", "1:1000",
+		"-c:v", "libx264", "-bf", "0", "-g", "1", "-video_track_timescale", "1000", "-movflags", "frag_keyframe+empty_moov", rec)
+	f := &frameFollower{dir: dir, ffmpeg: "ffmpeg", every: time.Second, poll: 20 * time.Millisecond, logf: t.Logf}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = f.decode(ctx, rec) }()
+	defer func() { cancel(); <-done }()
+	waitUntil(t, "every frame", func() bool { _, seq := f.Latest(); return seq >= 5 })
+}
+
 func testJPEG(t *testing.T, c color.Color) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 16, 16))

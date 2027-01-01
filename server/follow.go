@@ -229,7 +229,11 @@ func (f *frameFollower) decode(parent context.Context, path string) error {
 		// screen (one frame a second) would delay the picture by seconds.
 		"-threads", "1",
 		"-i", "pipe:0",
-		"-an", "-vf", select_, "-fps_mode", "passthrough",
+		// Without a time base of its own the encoder counts in frames at the
+		// rate ffmpeg guesses. That guess is too low when the recording
+		// starts on a still screen; two frames then get the same time, which
+		// ends ffmpeg, again at every new try.
+		"-an", "-vf", select_, "-fps_mode", "passthrough", "-enc_time_base", "1:1000",
 		"-c:v", "mjpeg", "-q:v", "2", "-threads", "1",
 		"-f", "image2pipe", "pipe:1",
 	)

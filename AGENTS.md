@@ -161,7 +161,12 @@ CI mirrors these commands; keep them passing locally before pushing.
      state, never fatal: at startup or on any later start the loop logs once,
      retries quietly every `lockdownRetryDelay` (unexported constant, no
      flag; `loopConfig.lockdownRetry` only for tests) and logs again when
-     recording starts. Other initial-start errors still exit 1.
+     recording starts. Other start errors are retried in the process too, the
+     first one included. A request that GNOME Shell has not answered yet
+     (`errStartPending`) is never repeated: dropped requests stay in its queue
+     and delay the next. After `startGiveUp` without an answer the loop ends.
+- **Live view**: only recordings made since snoopy started are followed
+  (`newerThanNow`); an older one may be from another login.
 - **systemd unit**: `WantedBy=graphical-session.target` with `PartOf=` and
   `After=` on the same target, so it only runs in graphical sessions. Do not
   switch back to `default.target` (SSH/TTY logins would restart-loop).
