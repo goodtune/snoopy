@@ -324,7 +324,7 @@ sudo systemctl enable --now snoopy-camera.service
 
 It can also count what the screen is used for (gaming, web browsing, messaging
 and so on), worked out on the computer itself. That is off by default and needs
-a model of your own: see
+a model, which `sudo snoopy-camera fetch-model` downloads: see
 [activity classification](docs/camera.md#activity-classification).
 
 See [docs/camera.md](docs/camera.md) for adopting it in a video recorder, the

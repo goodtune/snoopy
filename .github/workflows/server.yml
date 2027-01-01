@@ -65,7 +65,30 @@ jobs:
           ../scripts/fetch-onnxruntime.sh amd64
           export SNOOPY_TEST_ACTIVITY_LIBRARY="$(realpath ../build/onnxruntime/amd64/libonnxruntime.so)"
           go vet -tags onnx ./...
-          go test -race -count=1 -tags onnx ./internal/camera/...
+          go test -race -count=1 -tags onnx ./internal/camera/... ./cmd/snoopy-camera
+
+  # Downloads the real model (341 MB), so only when asked to.
+  fetch-model:
+    name: fetch-model for real
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache-dependency-path: server/go.sum
+      - name: fetch, check and load the model
+        run: |
+          ../scripts/fetch-onnxruntime.sh amd64
+          export SNOOPY_CAMERA_ACTIVITY_LIBRARY="$(realpath ../build/onnxruntime/amd64/libonnxruntime.so)"
+          export SNOOPY_CAMERA_ACTIVITY_MODEL="$RUNNER_TEMP/activity"
+          CGO_ENABLED=1 go build -tags onnx -o "$RUNNER_TEMP/snoopy-camera" ./cmd/snoopy-camera
+          "$RUNNER_TEMP/snoopy-camera" fetch-model
+          "$RUNNER_TEMP/snoopy-camera" fetch-model --check
 
   systemtest:
     name: system test

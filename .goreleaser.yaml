@@ -128,6 +128,9 @@ archives:
       - src: "build/onnxruntime/{{ .Arch }}/ThirdPartyNotices.txt"
         dst: onnxruntime
         strip_parent: true
+      # The licence of the model that snoopy-camera fetch-model downloads
+      - src: server/internal/camera/activity/modeldir/TinyCLIP-LICENSE.txt
+        dst: tinyclip/LICENSE
 
 # Linux packages (RPM and Debian)
 nfpms:
@@ -255,7 +258,8 @@ nfpms:
           mode: 0644
 
       # ONNX Runtime (MIT), which snoopy-camera loads only if activity
-      # classification is on. No model is included.
+      # classification is on. The model, TinyCLIP (MIT), is not included:
+      # snoopy-camera fetch-model downloads it.
       - src: "build/onnxruntime/{{ .Arch }}/libonnxruntime.so"
         dst: /usr/lib/snoopy/libonnxruntime.so
         file_info:
@@ -266,6 +270,10 @@ nfpms:
           mode: 0644
       - src: "build/onnxruntime/{{ .Arch }}/ThirdPartyNotices.txt"
         dst: /usr/share/licenses/snoopy/onnxruntime/ThirdPartyNotices.txt
+        file_info:
+          mode: 0644
+      - src: server/internal/camera/activity/modeldir/TinyCLIP-LICENSE.txt
+        dst: /usr/share/licenses/snoopy/tinyclip/LICENSE
         file_info:
           mode: 0644
 
