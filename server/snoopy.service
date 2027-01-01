@@ -17,10 +17,11 @@ After=graphical-session.target
 # 0 by itself in a greeter session; to skip one here as well, add a drop-in
 # with e.g. ConditionGroup=!sddm (systemctl --global edit snoopy.service).
 ConditionGroup=!gdm
-# Allow up to 10 restarts in 5 minutes so a flapping session bus does not
-# permanently trip the start limit.
-StartLimitIntervalSec=300
-StartLimitBurst=10
+# No start limit: once it is hit, systemd refuses every further start and
+# nothing is recorded until someone starts the unit by hand. snoopy only exits
+# with a failure when it cannot run at all (the session bus is gone, the port
+# is taken), and RestartSec= keeps the retries slow.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -37,10 +38,12 @@ EnvironmentFile=-/etc/snoopy/snoopy.conf
 EnvironmentFile=-%h/.config/snoopy/snoopy.conf
 ExecStart=/usr/bin/snoopy
 # Restart on failure (non-zero exit code), such as when the DBus session
-# connection is lost. Screen lock/unlock and suspend/resume are handled in
-# process (recording resumes on unlock) and do not need a restart.
+# connection is lost. Screen lock/unlock, suspend/resume and GNOME Shell being
+# slow or refusing to record are handled in process and do not need a restart.
 Restart=on-failure
 RestartSec=10
+# Status 2 is an invalid setting: starting again would not help.
+RestartPreventExitStatus=2
 
 [Install]
 WantedBy=graphical-session.target

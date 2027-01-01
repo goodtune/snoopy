@@ -21,7 +21,7 @@ duplicate README content here.
 | `server/rtspstart.go`, `server/advertise.go` | `rtspStarter` (RTSP start with retries in the background), `advertiser` (updates the mDNS records when RTSP starts late) |
 | `server/rtsp.go` | Optional RTSP stream: `rtspConfig`, `frameHub`, encoder selection (`parseEncoders`, `encoderCandidates`), `ffmpegArgs`, access-unit splitters, supervised encoder (`rtspStreamer.supervise`), gortsplib server handler |
 | `server/config.go` | Flags and their `SNOOPY_*` env defaults (`envDefaults`, incl. `bool`), managed mode (`loadManagedFile`, pure `resolveConfig`) |
-| `server/record.go` | Screencast loop (`recordLoop`, `rotate`, `screencaster`), restart/backoff and stall detection |
+| `server/record.go` | Screencast loop (`recordLoop`, `recorder.begin`/`answered`, `screencaster`), restart/backoff and stall detection |
 | `server/events.go` | Session events (`sessionEvents`): lock/unlock, resume, screencast `Error`, from D-Bus signals |
 | `server/greeter.go` | Session check at startup: greeter-only or text-only (`tty`) sessions mean exit 0 (pure `greeterOnly`/`textOnly`/`skipReason` over `userSessionSource`, backed by `internal/attest/logind`) |
 | `server/snoopy.service` | systemd **user** unit, installed to `/usr/lib/systemd/user/`; reads optional `EnvironmentFile`s `/etc/snoopy/snoopy.conf` and `%h/.config/snoopy/snoopy.conf` |
@@ -92,20 +92,30 @@ CI mirrors these commands; keep them passing locally before pushing.
 - **Docs follow code.** When you add or change a flag, env var, endpoint,
   mDNS TXT record, file location or package contents, update `README.md` in
   the same change (configuration table, API table, install steps).
-- **Segment rotation** (`recordLoop`/`rotate` in `server/record.go`): GNOME
+- **Segment rotation** (`recordLoop` in `server/record.go`): GNOME
   Shell refuses a second screencast from the same D-Bus client, so the server
   holds two session-bus connections and starts the next segment on the idle
-  one before stopping the current one (overlap, no gap). If that start fails
-  it falls back to stop, `-pause`, start on the same connection. The loop is
+  one before stopping the current one (overlap, no gap). If that start is
+  refused it falls back to stop, `-pause`, start on the same connection; while
+  it is only slow, the current recording goes on. The loop is
   tested through the `screencaster` interface with fakes; keep it that way
   rather than requiring a live GNOME session.
+- **One start request at a time**: every start goes through
+  `recorder.begin`, which does nothing while `recorder.pending` is set. GNOME
+  Shell carries out every `Screencast` call in turn even if the caller gave
+  up, so never abandon one on a timeout: wait, and adopt the late recording.
+  Never call `Stop` on a client with a pending start (GNOME forgets the
+  recorder but keeps recording). Only closing the connection cancels a start:
+  `Reconnect` after `screencastGiveUp`, or the process exiting. The reasons,
+  from screencastService.js, are at `recorder.pending`. Starts that fail never
+  end the process; log one line per spell (`recorder.failed`).
 - **Session events** (`server/events.go`): locking makes GNOME Shell kill
   screencasts and refuse new ones until unlock (sources cited in
   `events.go`). The loop consumes `sessionEvents` (`evLocked`,
   `evUnlocked`, `evResumed`, `evScreencastError`): it never starts while
   locked (also at startup, via `GetActive`), and on unlock/resume starts a
-  fresh segment at once with backoff (`recoverDelay` doubling to
-  `retryDelay`). The D-Bus source matches signals by well-known sender so
+  fresh segment at once (one retry after `recoverDelay`, then `startRetryMin`
+  doubling to `startRetryMax`, as for any refused start). The D-Bus source matches signals by well-known sender so
   other session processes cannot fake a lock. Failing to subscribe is not
   fatal (log, carry on). Test new behaviour with `fakeEvents`, never a live
   session.
@@ -124,7 +134,8 @@ CI mirrors these commands; keep them passing locally before pushing.
   `os.Exit` or `log.Fatal` inside `run`; it would skip the cleanup.
   `Restart=on-failure` in the user unit relies on the status-1 exit, so
   anything that must not restart (greeter, text-only, lockdown) is never
-  status 1.
+  status 1. A failed or slow screencast start never exits. The unit has no
+  start limit: hitting it would end recording until a manual start.
 - **Login screens** (issue #16), three layers; keep all of them:
   1. The unit has `ConditionGroup=!gdm`: GDM's greeter users (dynamic
      `gdm-greeter*` users on newer GDM, UIDs outside the system range, so
@@ -151,7 +162,7 @@ CI mirrors these commands; keep them passing locally before pushing.
      state, never fatal: at startup or on any later start the loop logs once,
      retries quietly every `lockdownRetryDelay` (unexported constant, no
      flag; `loopConfig.lockdownRetry` only for tests) and logs again when
-     recording starts. Other initial-start errors still exit 1.
+     recording starts.
 - **systemd unit**: `WantedBy=graphical-session.target` with `PartOf=` and
   `After=` on the same target, so it only runs in graphical sessions. Do not
   switch back to `default.target` (SSH/TTY logins would restart-loop).

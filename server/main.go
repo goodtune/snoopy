@@ -652,16 +652,17 @@ func run(o options) error {
 	// independent connections are used and alternated between: the next
 	// segment is started on the idle connection before the current one is
 	// stopped, giving overlapping coverage with no gap.
-	connA, err := dbus.ConnectSessionBus()
+	// Closing a connection also cancels a start that is still pending on it.
+	clientA, err := newDBusScreencaster()
 	if err != nil {
 		return fmt.Errorf("ConnectSessionBus: %w", err)
 	}
-	defer func() { _ = connA.Close() }()
-	connB, err := dbus.ConnectSessionBus()
+	defer func() { _ = clientA.Close() }()
+	clientB, err := newDBusScreencaster()
 	if err != nil {
 		return fmt.Errorf("ConnectSessionBus (second connection): %w", err)
 	}
-	defer func() { _ = connB.Close() }()
+	defer func() { _ = clientB.Close() }()
 
 	log.Printf("Starting screencast loop: out=%s segment=%s", o.outDir, o.segment)
 	log.Printf("HTTP server running on http://%s:%d", o.addr, o.port)
@@ -685,11 +686,12 @@ func run(o options) error {
 		segment:      o.segment,
 		pause:        o.pause,
 		healthCheck:  o.healthCheck,
-		retryDelay:   5 * time.Second,
+		retryDelay:   startRetryMin,
+		retryMax:     startRetryMax,
 		stallTimeout: o.stallTimeout,
 		events:       events,
 		onLocked:     locked.Store,
-	}, newDBusScreencaster(connA), newDBusScreencaster(connB))
+	}, clientA, clientB)
 	if err != nil {
 		return err
 	}

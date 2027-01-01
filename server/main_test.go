@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/godbus/dbus/v5"
 )
 
 func TestFindMostRecentVideo(t *testing.T) {
@@ -297,6 +299,12 @@ type fakeScreencaster struct {
 	stops     int
 	startErr  error
 	pingErr   error
+	hold      chan error // if set, Start waits here for the shell's answer
+	gone      chan struct{}
+	waiting   int // Start calls not answered yet
+	maxWait   int
+	misused   bool // Stop while a start was pending
+	reconns   int
 	log       *[]string
 	logMu     *sync.Mutex
 }
@@ -311,6 +319,22 @@ func (f *fakeScreencaster) Start(string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.attempts++
+	f.waiting++
+	f.maxWait = max(f.maxWait, f.waiting)
+	defer func() { f.waiting-- }()
+	if hold, gone := f.hold, f.gone; hold != nil {
+		var err error
+		f.mu.Unlock()
+		select {
+		case err = <-hold:
+		case <-gone:
+			err = dbus.ErrClosed
+		}
+		f.mu.Lock()
+		if err != nil {
+			return "", err
+		}
+	}
 	if f.startErr != nil {
 		return "", f.startErr
 	}
@@ -326,9 +350,22 @@ func (f *fakeScreencaster) Start(string) (string, error) {
 func (f *fakeScreencaster) Stop() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.misused = f.misused || f.waiting > 0
 	f.stops++
 	f.recording = false
 	f.event("stop")
+	return nil
+}
+
+// Reconnect drops a waiting Start and the recording, as GNOME Shell does when
+// the client vanishes.
+func (f *fakeScreencaster) Reconnect() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reconns++
+	f.recording = false
+	close(f.gone)
+	f.gone = make(chan struct{})
 	return nil
 }
 
@@ -375,8 +412,8 @@ func newFakePair() (a, b *fakeScreencaster, events func() []string) {
 		log []string
 		mu  sync.Mutex
 	)
-	a = &fakeScreencaster{name: "a", log: &log, logMu: &mu}
-	b = &fakeScreencaster{name: "b", log: &log, logMu: &mu}
+	a = &fakeScreencaster{name: "a", log: &log, logMu: &mu, gone: make(chan struct{})}
+	b = &fakeScreencaster{name: "b", log: &log, logMu: &mu, gone: make(chan struct{})}
 	return a, b, func() []string {
 		mu.Lock()
 		defer mu.Unlock()
@@ -454,50 +491,17 @@ func TestRecordLoopConnectionLost(t *testing.T) {
 	}
 }
 
-func TestRecordLoopInitialStartFails(t *testing.T) {
-	a, b, _ := newFakePair()
-	a.setStartErr(errors.New("disabled"))
-	err := recordLoop(context.Background(), loopConfig{segment: time.Hour, healthCheck: time.Hour}, a, b)
-	if err == nil || errors.Is(err, errConnectionLost) {
-		t.Fatalf("err = %v, want non-connection start error", err)
+func TestRecordLoopFallsBackToStopThenStart(t *testing.T) {
+	a, b, events := newFakePair()
+	b.setStartErr(errors.New("nope"))
+	stop := runLoop(t, loopConfig{segment: 50 * time.Millisecond, healthCheck: time.Hour}, a, b)
+	waitFor(t, time.Second, "restart on the same client", func() bool { return totalStarts(a) >= 2 })
+	if err := stop(); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestRotate(t *testing.T) {
-	t.Run("overlap via spare", func(t *testing.T) {
-		a, b, events := newFakePair()
-		_, _ = a.Start("")
-		got, file, err := rotate(context.Background(), a, b, "", 0)
-		if err != nil || got != b || file != "b.webm" {
-			t.Fatalf("rotate = %v, %q, %v; want b, b.webm, nil", got, file, err)
-		}
-		if ev := events(); strings.Join(ev, ",") != "a:start,b:start,a:stop" {
-			t.Errorf("events = %v", ev)
-		}
-	})
-
-	t.Run("fallback to stop then start when spare fails", func(t *testing.T) {
-		a, b, events := newFakePair()
-		_, _ = a.Start("")
-		b.setStartErr(errors.New("nope"))
-		got, file, err := rotate(context.Background(), a, b, "", 0)
-		if err != nil || got != a || file != "a.webm" {
-			t.Fatalf("rotate = %v, %q, %v; want a, a.webm, nil", got, file, err)
-		}
-		if ev := events(); strings.Join(ev, ",") != "a:start,a:stop,a:start" {
-			t.Errorf("events = %v", ev)
-		}
-	})
-
-	t.Run("both fail", func(t *testing.T) {
-		a, b, _ := newFakePair()
-		_, _ = a.Start("")
-		b.setStartErr(errors.New("nope"))
-		a.setStartErr(errors.New("nope"))
-		if got, _, err := rotate(context.Background(), a, b, "", 0); err == nil || got != nil {
-			t.Fatalf("rotate = %v, %v; want nil, error", got, err)
-		}
-	})
+	if ev := strings.Join(events(), ","); !strings.HasPrefix(ev, "a:start,a:stop,a:start") {
+		t.Errorf("events = %s", ev)
+	}
 }
 
 func TestRecordLoopRecoversAfterFailedRotation(t *testing.T) {
