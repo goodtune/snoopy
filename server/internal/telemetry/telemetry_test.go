@@ -284,7 +284,8 @@ func TestCollectorAway(t *testing.T) {
 			if got := l.equal("line"); got != many {
 				t.Errorf("%d of %d lines in the local log", got, many)
 			}
-			if got := l.containing("cannot be delivered"); got != 1 || l.containing("telemetry: ") > 0 {
+			// Metrics may fail first, and have a line of their own then.
+			if l.containing("cannot be delivered (logs)") != 1 || l.containing("cannot be delivered") > 2 || l.containing("telemetry: ") > 0 {
 				t.Errorf("about the collector: %q", slices.DeleteFunc(slices.Clone(l.all), func(s string) bool { return s == "line" }))
 			}
 		})

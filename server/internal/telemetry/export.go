@@ -144,7 +144,7 @@ func (r *reporter) exported(signal string, err error) {
 		r.failing = map[string]bool{}
 	}
 	r.failing[signal] = true
-	if !r.told && !r.direct {
+	if !r.told && !r.direct && !r.ending {
 		r.told = true
 		r.local(fmt.Sprintf("WARNING: telemetry cannot be delivered (%s); it is dropped until the collector is back, and nothing else is affected: %v",
 			signal, err))

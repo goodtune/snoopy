@@ -195,6 +195,20 @@ func TestOneNoticePerOutage(t *testing.T) {
 	}
 }
 
+// The shutdown cuts off the last export of metrics; that is no news.
+func TestNoNoticeWhileEnding(t *testing.T) {
+	var l lines
+	r := &reporter{local: l.add, queue: 9}
+	if r.end() {
+		t.Error("the collector is away")
+	}
+	r.exported(metrics, errors.New("cut off"))
+	r.close()
+	if len(l.all) != 0 {
+		t.Errorf("local log = %q", l.all)
+	}
+}
+
 func TestLogsAddress(t *testing.T) {
 	for endpoint, want := range map[string]string{
 		"http://127.0.0.1:4318":                              "127.0.0.1:4318",
