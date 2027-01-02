@@ -281,23 +281,35 @@ func (o once) Classify(ctx context.Context, f activity.Frame) (activity.Result, 
 	return o.with(func() (activity.Result, error) { return activity.Once(ctx, o.c, f) })
 }
 
-// archivePaths reports whether a path is the archive's.
-func archivePaths(path string) bool { return strings.HasPrefix(path, archive.Prefix) }
-
-// serveArchive puts the archive in front of the camera's other pages. It is
-// only called if there is a token; the camera's own user name and password do
-// not open the archive.
-func serveArchive(cfg Config, c *onDemand, dev *onvif.Device, in *instruments, next http.Handler) http.Handler {
+// serveArchive puts the archive in front of the camera's other pages: its HTTP
+// API and its MCP server. It is only called if there is a token; the camera's
+// own user name and password do not open the archive.
+func serveArchive(cfg Config, version string, c *onDemand, dev *onvif.Device, in *instruments, next http.Handler) http.Handler {
+	links := archive.NewLinks()
 	a := archive.Watched(newSavedArchive(cfg, c), in.archiveAsked)
 	h := &archive.Handler{Archive: a, MaxClip: cfg.ArchiveMaxClip, Failed: in.archiveFailed}
+	m := (&archive.MCP{Version: version, Archive: a, MaxClip: cfg.ArchiveMaxClip, Links: links, Failed: in.archiveFailed}).
+		Handler(func(*http.Request) string { return "http" })
 	web := onvif.Token{Service: "archive", Secret: cfg.ArchiveToken, User: archive.User}
+	// The question is in the body, which HTTP Digest does not protect.
+	tool := onvif.Token{Service: "archive", Secret: cfg.ArchiveToken}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !archivePaths(r.URL.Path) {
-			next.ServeHTTP(w, r)
-			return
+		via := func(s string) *http.Request {
+			return r.WithContext(archive.WithCaller(r.Context(), archive.Caller{Address: hostOf(r.RemoteAddr), Via: s}))
 		}
-		if dev.SignedInWith(w, r, web) {
-			h.ServeHTTP(w, r.WithContext(archive.WithCaller(r.Context(), archive.Caller{Address: hostOf(r.RemoteAddr), Via: "http"})))
+		switch {
+		case r.URL.Path == archive.MCPPath:
+			if dev.SignedInWith(w, r, tool) {
+				m.ServeHTTP(w, via("mcp"))
+			}
+		case r.URL.Path == archive.DownloadPath: // has a signature
+			links.Download(w, via("link"), func(context.Context, string) (*archive.Handler, error) { return h, nil })
+		case strings.HasPrefix(r.URL.Path, archive.Prefix):
+			if dev.SignedInWith(w, r, web) {
+				h.ServeHTTP(w, via("http"))
+			}
+		default:
+			next.ServeHTTP(w, r)
 		}
 	})
 }

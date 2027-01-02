@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"go.opentelemetry.io/otel/attribute"
 
 	"snoopy/internal/archive"
@@ -120,7 +121,7 @@ func archiveCamera(t *testing.T, token string, c *onDemand) (base string, rec *t
 		Log:         in.log, OnRequest: in.onvifRequest, OnAuthFailed: in.authFailed, Wrap: in.http,
 	}
 	if token != "" {
-		dev.Wrap = func(h http.Handler) http.Handler { return in.http(serveArchive(cfg, c, dev, in, h)) }
+		dev.Wrap = func(h http.Handler) http.Handler { return in.http(serveArchive(cfg, "test", c, dev, in, h)) }
 	}
 	dev.Init()
 	l, err := dev.Listen("127.0.0.1")
@@ -321,6 +322,72 @@ func TestArchiveOverHTTP(t *testing.T) {
 	rec.Want(2, "snoopy.camera.archive.requests", op("classify", "refused")...)
 }
 
+type bearer string
+
+func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+string(b))
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func TestArchiveOverMCP(t *testing.T) {
+	base, rec, start := archiveCamera(t, testToken, newOnDemand(10))
+	connect := func(rt http.RoundTripper) (*mcp.ClientSession, error) {
+		return mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(t.Context(),
+			&mcp.StreamableClientTransport{Endpoint: base + "/mcp", HTTPClient: &http.Client{Transport: rt}, MaxRetries: -1}, nil)
+	}
+	for what, rt := range map[string]http.RoundTripper{
+		"nothing": http.DefaultTransport, "a wrong token": bearer(testToken + "x"), "the camera's password": bearer("hunter2"),
+		"the camera's login": as("viewer", "hunter2"),
+		"Digest":             as(archive.User, testToken), // does not protect the question
+	} {
+		if c, err := connect(rt); err == nil {
+			_ = c.Close()
+			t.Errorf("connected with %s", what)
+		}
+		for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete, http.MethodOptions} {
+			r, body := fetch(t, rt, method, base+"/mcp")
+			if h := r.Header.Values("WWW-Authenticate"); r.StatusCode != http.StatusUnauthorized || len(h) != 1 || !strings.HasPrefix(h[0], "Bearer ") {
+				t.Errorf("%s with %s: %s %q %s", method, what, r.Status, h, body)
+			}
+		}
+	}
+	c, err := connect(bearer(testToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	args := map[string]any{"from": archive.FormatTime(start.Add(55 * time.Second)), "to": archive.FormatTime(start.Add(65 * time.Second))}
+	r, err := c.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_video", Arguments: args})
+	if err != nil || r.IsError {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	var v archive.VideoLink
+	if err := json.Unmarshal([]byte(r.Content[0].(*mcp.TextContent).Text), &v); err != nil || !strings.HasPrefix(v.URL, base+"/archive/download?") {
+		t.Fatalf("%+v, %v", v, err)
+	}
+	// The address works without signing in, and only as it is.
+	got, b := fetch(t, http.DefaultTransport, http.MethodGet, v.URL)
+	if got.StatusCode != http.StatusOK || int64(len(b)) != v.Bytes || got.Header.Get(archive.HeaderStart) != archive.FormatTime(v.Start) || got.Header.Get(archive.HeaderEnd) != archive.FormatTime(v.End) {
+		t.Errorf("%s %v, %d bytes; want %+v", got.Status, got.Header, len(b), v)
+	}
+	if got, _ := fetch(t, http.DefaultTransport, http.MethodGet, strings.Replace(v.URL, "user=alex", "user=", 1)); got.StatusCode != http.StatusForbidden {
+		t.Errorf("for everybody: %s", got.Status)
+	}
+	rec.Want(1, "snoopy.camera.archive.requests", attribute.String("operation", "clip_info"), attribute.String("via", "mcp"), attribute.String("result", "ok"))
+	rec.Want(1, "snoopy.camera.archive.requests", attribute.String("operation", "video"), attribute.String("via", "link"), attribute.String("result", "ok"))
+	for _, sp := range rec.AllSpans() {
+		for _, a := range sp.Attributes() {
+			if s := a.Value.String(); strings.Contains(s, "signature") || strings.Contains(s, testToken) {
+				t.Errorf("span %s: %s=%s", sp.Name(), a.Key, s)
+			}
+		}
+	}
+	if l := append(rec.Logs("signature"), rec.Logs(testToken)...); len(l) != 0 {
+		t.Errorf("logged: %+v", l)
+	}
+}
+
 // TestTwoVideosAtATime: a client that does not read its video keeps others
 // out, but not for ever, and the camera does not suffer.
 func TestTwoVideosAtATime(t *testing.T) {
@@ -385,7 +452,7 @@ func TestSharedModel(t *testing.T) {
 }
 
 func TestArchiveRoutesAreNamed(t *testing.T) {
-	for _, p := range archive.Routes {
+	for _, p := range append([]string{archive.DownloadPath, archive.MCPPath}, archive.Routes...) {
 		if route(p) != p {
 			t.Errorf("%s has no route", p)
 		}

@@ -231,7 +231,7 @@ func route(path string) string {
 		return "/onvif/subscription/{id}"
 	case strings.HasPrefix(path, "/images/"):
 		return "/images/{file}"
-	case slices.Contains(archive.Routes, path):
+	case slices.Contains(archive.Routes, path), path == archive.DownloadPath, path == archive.MCPPath:
 		return path
 	}
 	return ""

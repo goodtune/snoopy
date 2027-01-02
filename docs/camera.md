@@ -216,6 +216,39 @@ At most two videos are sent at a time; a third client gets status 503 and
 local log, if that is where [logs go](telemetry.md#where-the-logs-are), also says from
 which address and for whose screen.
 
+### For AI assistants: MCP
+
+With the token set, the camera is also a [Model Context Protocol](https://modelcontextprotocol.io/)
+server, at `/mcp` on the same port (Streamable HTTP, without sessions). An assistant can
+then answer *what was on the screen at four o'clock?* Its tools only read:
+
+| Tool | Arguments | Answer |
+| --- | --- | --- |
+| `list_segments` | `from`, `to`, `user?` | The saved video files: when the computer was in use, and by whom |
+| `list_frames` | `from`, `to`, `user?`, `limit?` | The times of the saved frames |
+| `get_frame` | `at`, `user?`, `within?` | The frame as a picture, and its time |
+| `classify_frame` | `at`, `user?`, `within?` | What the camera's model makes of that frame |
+| `get_video` | `from`, `to`, `user?`, `embed?` | An address to download the video from, what it covers and its size. With `embed`, a video of less than 1 MB is in the answer too |
+
+Times and limits are those of the HTTP endpoints. The address from `get_video` works
+without signing in, because assistants usually cannot do that: for ten minutes, and
+only for that one video. Whoever gets to see the address in that time can watch it.
+It is void when the camera restarts.
+
+The server takes only `Authorization: Bearer TOKEN`, and the camera has no TLS. So
+do not send it across a network: connect through SSH.
+
+```bash
+ssh -N -L 8000:127.0.0.1:8000 desk.example &
+claude mcp add --transport http desk http://127.0.0.1:8000/mcp --header "Authorization: Bearer $TOKEN"
+```
+
+> [!CAUTION]
+> What an assistant looks at goes to whoever runs its model. With these tools, that is
+> pictures of somebody's screen. Text on the screen, such as a web page, can also try to
+> give the assistant instructions; do not connect these tools to one that may act on
+> its own with other tools.
+
 ## Activity classification
 
 The camera can work out roughly what the screen is being used for, and count

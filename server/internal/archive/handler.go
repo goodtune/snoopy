@@ -64,13 +64,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// fail answers with what is wrong. h may be nil.
 func (h *Handler) fail(ctx context.Context, w http.ResponseWriter, err error) {
 	e, ok := errors.AsType[*Error](err)
 	if !ok {
 		if ctx.Err() != nil {
 			return // the client went away
 		}
-		h.Failed(ctx, err)
+		if h != nil {
+			h.Failed(ctx, err)
+		}
 		e = Errorf(http.StatusInternalServerError, "the archive could not be read; the log on that computer says why")
 	}
 	WriteError(w, e)

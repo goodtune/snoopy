@@ -314,7 +314,7 @@ func run(ctx context.Context, cfg Config, o Options, who sessions) error {
 	}
 	saved := newOnDemand(cfg.ArchiveClassifyLimit)
 	if cfg.ArchiveToken != "" {
-		dev.Wrap = func(h http.Handler) http.Handler { return in.http(serveArchive(cfg, saved, dev, in, h)) }
+		dev.Wrap = func(h http.Handler) http.Handler { return in.http(serveArchive(cfg, o.Version, saved, dev, in, h)) }
 	}
 	dev.Init()
 	dir = newDirector(cfg, src, who, dev.SetMotion, in)
@@ -353,7 +353,7 @@ func run(ctx context.Context, cfg Config, o Options, who sessions) error {
 	// The name to sign in with is half of what it takes.
 	in.log.Info(ports, telemetry.LocalText("%s, signing in as %q", ports, cfg.User))
 	if cfg.ArchiveToken != "" {
-		in.log.Info("the archive of saved video and frames is served on the ONVIF port to whoever has its token")
+		in.log.Info("the archive of saved video and frames is served on the ONVIF port, also as an MCP server at /mcp, to whoever has its token")
 	}
 
 	var wg sync.WaitGroup
