@@ -99,8 +99,9 @@
 #SNOOPY_CAMERA_ACTIVITY_MARGIN=
 #
 # For SNOOPY_CAMERA_ACTIVITY=remote. The key for the Anthropic Messages API, or
-# the one that your own gateway gave this computer. It is a secret: keep this
-# file root-owned and mode 0600.
+# the one that your own gateway gave this computer. Behind it has to be a real API
+# credential of a paid provider; the login of a Claude subscription is not supported.
+# It is a secret: keep this file root-owned and mode 0600.
 #SNOOPY_CAMERA_ACTIVITY_REMOTE_KEY=
 # Or a gateway's bearer token. Set only one of them.
 #SNOOPY_CAMERA_ACTIVITY_REMOTE_AUTH_TOKEN=

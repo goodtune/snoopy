@@ -168,6 +168,11 @@ sudo chown root:root /etc/snoopy/camera.conf
 sudo chmod 0600 /etc/snoopy/camera.conf
 ```
 
+The key has to be a real API credential of a paid provider, such as an API key
+from the Anthropic Console. The login of a Claude subscription is not supported,
+neither here nor behind a gateway: in a trial with such a gateway, the camera's
+requests got HTTP status 429 (`rate_limit_error`).
+
 There is no flag for the key, because other users can see command lines. It is
 never logged. Without one, the log has a warning, no picture is sent, and the
 local model is used.
@@ -179,7 +184,7 @@ start, that there is nothing to fall back to. Then try it and restart the camera
 ```console
 $ sudo snoopy-camera activity-test --remote screenshot.png
 claude-haiku-5-5 at api.anthropic.com, pictures of at most 1280x720
-screenshot.png: web_browsing (912ms, sent as 1280x720, 1789 input and 13 output tokens)
+screenshot.png: web_browsing (2.1s, sent as 1280x720, 1869 input and 12 output tokens)
 ```
 
 (The figures are an example.) It uses the settings in `/etc/snoopy/camera.conf`
@@ -202,7 +207,8 @@ not. While the camera runs, its log names the host that gets the pictures:
 
 The URL can be that of any server that speaks the Anthropic Messages API, such
 as an inference gateway on your network. The key is then the one that the
-gateway gave this computer, and the real one stays there:
+gateway gave this computer, and the real one, [an API credential](#use-a-remote-model)
+too, stays there:
 
 ```bash
 SNOOPY_CAMERA_ACTIVITY_REMOTE_URL=https://gateway.example.com
@@ -213,6 +219,15 @@ Use HTTPS. With `http://`, others on the network can see the pictures and the
 key, and the log warns about it. If the gateway's certificate comes from your
 own authority, add that to the system's trusted ones. The camera does not follow
 redirects, and uses `HTTPS_PROXY` and `NO_PROXY` if they are in `camera.conf`.
+
+The camera asks for an answer without thinking and with effort `low`. A gateway
+that does not recognise the name of the model, for example an alias of your own,
+may drop these settings without an error. The answers are then slower and cost
+more, and one that thinks for too long is cut short and not used (`invalid` in
+the [metrics](telemetry.md#camera)). `activity-test --remote` shows it: expect
+about a dozen output tokens and an answer in about two seconds. If there are many
+more, change the model's configuration in the gateway, so that it knows what the
+model supports (in LiteLLM, for example, adaptive thinking).
 
 #### What is sent
 
@@ -234,26 +249,36 @@ instead. After three failures in a row the remote model is left alone for a
 minute, then tried once, then left alone for two minutes, and so on up to 15.
 The log has one line when that begins and one when it works again. Single
 failures are only in the [metrics](telemetry.md#camera)
-(`snoopy.camera.activity.remote.requests`).
+(`snoopy.camera.activity.remote.requests`). If telemetry exports the logs, both
+lines go to the collector and [not to the journal](telemetry.md#where-the-logs-are).
+
+Through a gateway, answers typically took about 2 s (1.8 to 3.9 s) in a first
+trial. Now and then one may take longer than the 10 s that the camera waits; the
+local model then answers for that picture.
 
 #### What it costs
 
 Claude Haiku 5.5 costs 0.10 US dollars for a million input tokens and 0.50 for
 a million output tokens
 ([prices](https://platform.claude.com/docs/en/about-claude/pricing), December
-2026). A picture counts as one token for each 28 by 28 pixels, rounded up:
+2026). These are list prices: a gateway or another provider may charge something
+else. In a first trial, a request with a picture of 1280x720 was 1869 input and
+12 output tokens. 1196 of them are the picture, which counts as one token for each
+28 by 28 pixels, rounded up; the other 673 are the text.
 
 > cost per hour = requests per hour × (input tokens × 0.10 + output tokens × 0.50) / 1,000,000
 
-There are at most 720 requests an hour at the default interval, if the screen
-changes all the time. Estimates, with about 600 tokens for the text and 20 for
-the answer:
+If the screen changes all the time, there are at most 720 requests an hour at the
+default interval of 5 s, and 240 at 15 s. Estimates at list prices; the two
+smaller sizes are calculated, not measured:
 
-| Size | Tokens for the picture | For a request | At most, for an hour |
-| --- | --- | --- | --- |
-| `1280x720` | 1196 | $0.00019 | $0.14 |
-| `640x360` | 299 | $0.00010 | $0.07 |
-| `320x180` | 84 | $0.00008 | $0.06 |
+| Size | Input tokens | For a request | At most for an hour, at `5s` | At `15s` |
+| --- | --- | --- | --- | --- |
+| `1280x720` | 1869 | $0.00019 | $0.14 | $0.05 |
+| `640x360` | 972 | $0.00010 | $0.07 | $0.02 |
+| `320x180` | 757 | $0.00008 | $0.06 | $0.02 |
+
+At `1280x720`, that is at most $3.33 for 24 hours at `5s`, and $1.11 at `15s`.
 
 `activity-test --remote` shows the real number of tokens, and
 `snoopy.camera.activity.remote.tokens` counts them. A longer
