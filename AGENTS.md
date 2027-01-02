@@ -48,6 +48,9 @@ duplicate README content here.
 | `server/internal/camera/activity` | Activity classification: `Sampler`, preprocessing, the decision, `Prompts`, `model.json` (all without cgo), and `open_onnx.go` (build tag `onnx`, cgo) with its stub `open_stub.go`; `Fallback` (remote, then local, with a circuit breaker). Wired up in `camera/classify.go` |
 | `server/internal/camera/activity/remote` | The remote classifier: one Anthropic Messages request for each picture, through the official Go SDK (pure Go); its prompt; `remotetest`, a fake server for tests |
 | `server/internal/camera/activity/modeldir` | Makes a model directory: `Import` (from files), `Fetch` (downloads the pinned files of `TinyCLIP`, then the same), `Check`; with `onnxfile` (reads ONNX files and cuts an encoder out), `bpe` (CLIP's tokenizer) and `activitytest` (small models for tests). Commands in `cmd/snoopy-camera/model.go` |
+| `server/internal/camera/clip` | The saved video's format and time: `Init` and `Reference` put the time of day into new files, `Library` lists what the files cover and cuts a span out of them on keyframes, without decoding |
+| `server/internal/camera/stills` | The pictures that were classified: `Keeper` saves them (one goroutine, a short queue) and deletes old ones, `Library` finds them by time; `camera/pictures.go` wires it up |
+| `server/internal/camera/exif` | A small writer of EXIF data |
 | `server/internal/camera/frames` | Frame socket protocol and `Sender`, the recorder's side of it |
 | `server/internal/camera/onvif` | ONVIF device, media and PullPoint event services, WS-UsernameToken and HTTP Digest sign-in, WS-Discovery |
 | `server/internal/digest` | HTTP Digest shared by snoopy-camera (server) and snoopy-hub (`Transport`, client) |
@@ -260,6 +263,12 @@ CI mirrors these commands; keep them passing locally before pushing.
   screen to show it shows a slate saying why, never a stale picture. Test the
   `director` with fake sessions and the ONVIF services through `httptest`;
   the test with a real ffmpeg skips without it.
+- **Saved video and frames** (`internal/camera/clip`, `stills`): the user they
+  show must not be able to open or delete them (directories 0700, files 0600).
+  A time in a file is UTC; only the names of videos are local time, which the
+  reader resolves with the file's own time (test with a change of the clocks).
+  Files from older versions have to stay readable. Nothing waits for the disk:
+  what does not fit into a queue is dropped and counted.
 - **Activity classification** (`internal/camera/activity`): optional, and
   nothing else may depend on it or suffer from it.
   - cgo only in files with the `onnx` build tag, and only the released
@@ -292,7 +301,9 @@ CI mirrors these commands; keep them passing locally before pushing.
     official builds send telemetry to Microsoft by default.
   - It reads the picture that the director has decoded anyway; do not decode
     another. One thread, no spinning, no queue, no allocation for each picture.
-  - Never log a result or a score.
+  - Never log a result or a score, and never save one: the pictures that were
+    classified are kept (`stills`), and can be classified again. Encoding them
+    for the disk happens in `stills`' goroutine; the sampler never waits for it.
   - Changing `Prompts` or `Activities` makes every administrator run
     `fetch-model` or `import-model` again: `LoadModel` refuses a directory made
     with others (`PromptsSHA256`). Mention it in the release. Choose prompts and

@@ -55,6 +55,10 @@ type Frame struct {
 	Image *image.YCbCr    // 4:2:0, full range
 	Rect  image.Rectangle // the part of Image that shows the screen, on even coordinates
 	ID    uint64          // differs between pictures
+
+	// When it was taken, and whose screen it shows. The model is not told.
+	At   time.Time
+	User string
 }
 
 // Result is the outcome of one classification.

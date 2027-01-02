@@ -117,6 +117,16 @@
 #SNOOPY_CAMERA_ACTIVITY_REMOTE_CONFIDENCE=
 # Try them: sudo snoopy-camera activity-test --remote screenshot.png
 
+# While the screen is classified, save each picture that is as a JPEG, with the
+# time in its EXIF data, where only root can see or delete it
+# (/var/lib/snoopy-camera/frames). What it was classified as is not saved, and a
+# screen that stays the same is not saved again.
+#SNOOPY_CAMERA_FRAMES=1
+#SNOOPY_CAMERA_FRAMES_DIR=/var/lib/snoopy-camera/frames
+# Delete them after this many days (0 never does); on a nearly full disk
+# (SNOOPY_CAMERA_VIDEO_FREE_GB) the oldest go earlier.
+#SNOOPY_CAMERA_FRAMES_DAYS=30
+
 # Telemetry (optional; see /usr/share/doc/snoopy/telemetry.md): metrics, logs
 # and traces for an OpenTelemetry collector, for example Grafana Alloy on this
 # computer. Off until an endpoint is set. Other standard OTEL_* variables work

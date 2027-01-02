@@ -76,6 +76,59 @@ from up to a minute at either end. It keeps a recording if the camera was not
 running, the disk was full or the picture did not arrive, and never touches
 recordings from before it started.
 
+#### The time of day in a video
+
+The name of a file is the computer's local time, so an hour that happens twice
+when the clocks go back is ambiguous there. What is in the file is not:
+
+- The header (`mvhd`, `tkhd` and `mdhd`) has the time of the first picture in
+  UTC, to the second. Players and `ffprobe` show it as `creation_time`.
+- In front of every fragment, which is about two seconds of video that starts
+  with a keyframe, a `prft` box (ISO/IEC 14496-12, *producer reference time*)
+  says when its first picture left the encoder, in UTC to the microsecond.
+  A picture's time of day is that of its fragment plus the media time
+  between them. Counting from the header is right only as long as the computer did
+  not sleep and its clock was not set.
+
+The screen in the picture is up to a second or two older than that, and on a
+still screen up to half a minute. Files from before version 0.9 have neither:
+there, count from the time in the name. If two files of a person start in the
+same second, the second one is called `..._alex~2.mp4`.
+
+### Saved frames
+
+If [activity classification](#activity-classification) is on, the camera also
+saves each picture of the screen that it classifies, as a JPEG, so that you can
+look at it, or have it classified again, later. **What it was classified as is not
+saved**, neither in the file nor anywhere else; the [metrics](telemetry.md#camera)
+only count.
+
+```text
+/var/lib/snoopy-camera/frames/2027-03-05/16-02-11.250Z_alex.jpg
+```
+
+- Directory and name are the time in **UTC** (that is the `Z`), unlike those of
+  the videos, so that they sort by time all year.
+- A screen that has not changed since the last one is not saved again, and
+  nothing is while the screen is locked or nobody is logged in. If a remote model
+  failed and later answers for a screen that is still the same, it is saved twice.
+- The picture is the one that was sent to the remote model. The local model only
+  looks at a small square, so there it is the whole screen in the same size: at
+  most 1280x720 (`SNOOPY_CAMERA_ACTIVITY_REMOTE_SIZE`).
+- The EXIF data has `DateTimeOriginal`, `OffsetTimeOriginal` (always `+00:00`) and
+  `SubSecTimeOriginal`, `Software` (the camera's version), `HostComputer`,
+  `ImageDescription` and, in `UserComment`, the user and the computer. The time is
+  when the recorder sent the picture. What is sent to a remote model has no EXIF data.
+- A 1280x720 picture takes about 50 to 200 kB. At the worst, a screen that
+  changes all day at one picture every five seconds, that is 1 to 3 GB a day;
+  usually it is far less. They are deleted after 30 days
+  (`SNOOPY_CAMERA_FRAMES_DAYS`). When the disk has less free than
+  `SNOOPY_CAMERA_VIDEO_FREE_GB`, the frames from before the oldest video go
+  first, then video and frames together, oldest first.
+- Only root and the service can open the directory. Turn it off with
+  `SNOOPY_CAMERA_FRAMES=0`; frames that are already there are still deleted when
+  they are old enough.
+
 ## Activity classification
 
 The camera can work out roughly what the screen is being used for, and count
@@ -91,7 +144,9 @@ right is for you to decide; the camera never goes to the next one by itself:
 Start with `local` if a trend is all you need. `remote` uses a model that can
 also read what is on the screen, but it costs money, and whoever runs it gets to
 see everything that the person at the computer sees.
-No picture, and no description of one, is ever written to the log. `1`, `true`
+No picture, and no description of one, is ever written to the log. The pictures
+that are classified are [saved on the computer](#saved-frames) where only root can
+see them, without the answer, unless you turn that off. `1`, `true`
 and `yes` mean `local`, and `0`, `false` and `no` mean `off`, as in version 0.7.0.
 
 | Activity | The screen shows |
@@ -426,6 +481,9 @@ while it waits. If a classification takes longer than the interval, samples are
 skipped, not queued. A still or locked screen costs next to nothing, but the
 memory stays in use.
 
+[Saving the frames](#saved-frames) takes about another 0.1 s of processor time
+for each one that is classified locally, to make a JPEG of it.
+
 With a [remote model](#use-a-remote-model), preparing a picture takes about 0.1 s
 of processor time. The local model is in memory as well, in case it is needed.
 
@@ -549,6 +607,9 @@ Flag, then environment, then default. systemd reads the environment from
 | `-activity-library` | `SNOOPY_CAMERA_ACTIVITY_LIBRARY` | `/usr/lib/snoopy/libonnxruntime.so` | ONNX Runtime, as installed by the packages |
 | `-activity-threshold` | `SNOOPY_CAMERA_ACTIVITY_THRESHOLD` | the model's, `0.7` | Least probability (0-1) of an activity |
 | `-activity-margin` | `SNOOPY_CAMERA_ACTIVITY_MARGIN` | the model's, `0.6` | Least distance (0-1) to the second most probable one |
+| `-frames` | `SNOOPY_CAMERA_FRAMES` | `true` | While the screen is classified, [save the pictures](#saved-frames) that are |
+| `-frames-dir` | `SNOOPY_CAMERA_FRAMES_DIR` | `/var/lib/snoopy-camera/frames` | Where; see `-video-dir` |
+| `-frames-days` | `SNOOPY_CAMERA_FRAMES_DAYS` | `30` | Delete them after this many days; `0` never does |
 | `-activity-remote-url` | `SNOOPY_CAMERA_ACTIVITY_REMOTE_URL` | `https://api.anthropic.com` | Where the [remote model](#use-a-remote-model) is; gets pictures of the whole screen |
 | `-activity-remote-model` | `SNOOPY_CAMERA_ACTIVITY_REMOTE_MODEL` | `claude-haiku-5-5` | Its name |
 | `-activity-remote-size` | `SNOOPY_CAMERA_ACTIVITY_REMOTE_SIZE` | `1280x720` | Largest picture to send |

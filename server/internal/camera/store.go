@@ -6,21 +6,20 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h264"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4/seekablebuffer"
-	"github.com/bluenviron/mediacommon/v2/pkg/formats/mp4/codecs"
 
+	"snoopy/internal/camera/clip"
 	"snoopy/internal/telemetry"
 )
 
 const (
-	videoTimeScale = 90000
 	// syncEvery is how often what was written is forced to the disk. Only
 	// then is it reported as saved.
 	syncEvery = 10 * time.Second
@@ -171,22 +170,9 @@ func (s *store) fail(now time.Time, err error) {
 	s.gop = s.gop[:0]
 }
 
-const videoExt = ".mp4"
-
-// videoName is sortable by time and says whose session it shows.
-func videoName(at time.Time, user string) string {
-	user = strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' {
-			return r
-		}
-		return '-'
-	}, user)
-	return at.Format("2006-01-02_15-04-05") + "_" + user
-}
-
 func (s *store) open(first saveFrame) error {
-	base := filepath.Join(s.dir, videoName(first.at, first.user))
-	path := base + videoExt
+	base := filepath.Join(s.dir, clip.Base(first.at, first.user))
+	path := base + clip.Ext
 	var f *os.File
 	for i := 2; ; i++ {
 		var err error
@@ -197,12 +183,11 @@ func (s *store) open(first saveFrame) error {
 		if !errors.Is(err, os.ErrExist) || i > 100 {
 			return err
 		}
-		path = fmt.Sprintf("%s_%d%s", base, i, videoExt)
+		path = clip.Numbered(base, i) + clip.Ext
 	}
-	var b seekablebuffer.Buffer
-	err := fmp4.Init{Tracks: []*fmp4.InitTrack{{ID: 1, TimeScale: videoTimeScale, Codec: &codecs.H264{SPS: s.sps, PPS: s.pps}}}}.Marshal(&b)
+	b, err := clip.Init(s.sps, s.pps, first.at)
 	if err == nil {
-		err = s.write(f, b.Bytes())
+		err = s.write(f, b)
 	}
 	if err != nil {
 		_ = f.Close()
@@ -237,15 +222,17 @@ func (s *store) flush(end time.Time) {
 			return
 		}
 		// A clock that is set back or a sleep must not break the file.
-		d := uint32(min(max(next.Sub(f.at), time.Millisecond), time.Minute) * videoTimeScale / time.Second) //nolint:gosec // at most a minute
+		d := uint32(min(max(next.Sub(f.at), time.Millisecond), time.Minute) * clip.TimeScale / time.Second) //nolint:gosec // at most a minute
 		samples = append(samples, &fmp4.Sample{Duration: d, IsNonSyncSample: !f.au.key, Payload: payload})
 		total += uint64(d)
 	}
 	s.seq++
-	var b seekablebuffer.Buffer
-	err := fmp4.Part{SequenceNumber: s.seq, Tracks: []*fmp4.PartTrack{{ID: 1, BaseTime: s.written, Samples: samples}}}.Marshal(&b)
+	// The fragment says when its first picture was taken, because the time in
+	// the file does not: that stands still while the computer sleeps.
+	var part seekablebuffer.Buffer
+	err := fmp4.Part{SequenceNumber: s.seq, Tracks: []*fmp4.PartTrack{{ID: clip.TrackID, BaseTime: s.written, Samples: samples}}}.Marshal(&part)
 	if err == nil {
-		err = s.write(s.f, b.Bytes())
+		err = s.write(s.f, slices.Concat(clip.Reference(s.gop[0].at, s.written), part.Bytes()))
 	}
 	if err == nil && (end.Sub(s.synced) >= syncEvery || end.Before(s.synced)) {
 		err = s.sync(end)
@@ -301,7 +288,7 @@ func (s *store) tidy(now time.Time) {
 	}
 	var videos []video
 	for _, e := range entries {
-		if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() && filepath.Ext(e.Name()) == videoExt {
+		if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() && filepath.Ext(e.Name()) == clip.Ext {
 			if p := filepath.Join(s.dir, e.Name()); s.f == nil || p != s.f.Name() {
 				videos = append(videos, video{p, fi.ModTime()})
 			}

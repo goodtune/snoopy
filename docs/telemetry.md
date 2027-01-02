@@ -208,6 +208,10 @@ decoded, and the last five are absent.
 | `snoopy.camera.encoder.restarts` | counter, `{restart}` | | Times that ffmpeg ended and was started again |
 | `snoopy.camera.video.bytes` | counter, By | | Video written to the disk |
 | `snoopy.camera.video.frames.dropped` | counter, `{frame}` | | Frames not saved because the disk was too slow |
+| `snoopy.camera.archive.frames.saved` | counter, `{frame}` | | [Pictures of the screen](camera.md#saved-frames) that were classified and written to the disk |
+| `snoopy.camera.archive.frames.bytes` | counter, By | | Their size |
+| `snoopy.camera.archive.frames.dropped` | counter, `{frame}` | `reason`: `slow` (the disk does not keep up), `full` (the disk is nearly full and there is nothing older to delete), `error` | Classified pictures that were not saved |
+| `snoopy.camera.archive.frames.deleted` | counter, `{frame}` | `reason`: `age`, `space` (the disk is nearly full) | Saved pictures that were deleted |
 | `snoopy.camera.activity.classifications` | counter, `{classification}` | `activity`: `gaming`, `terminal`, `web_browsing`, `software_development`, `office_productivity`, `video_playback`, `messaging`, `desktop`, `unknown`; `source`: `local`, `remote` (where the model runs) | Completed [classifications](camera.md#activity-classification) of the screen, one every five seconds while it is live; in Prometheus `snoopy_camera_activity_classifications_total`. Every such sample counts, also one that repeats the last answer because the screen did not change, so it can be higher than `snoopy.camera.activity.remote.requests` with `result` = `ok` |
 | `snoopy.camera.activity.inference.duration` | histogram, s | `source`: `local`, `remote` | How long the model took for each answer; for a remote one, the whole request |
 | `snoopy.camera.activity.skipped` | counter, `{sample}` | `reason`: `not_live` (locked, or no picture), `unchanged` (counted again), `busy` (the last one is not finished), `error` (also without a local model while the remote one fails) | Times that there was no new answer |

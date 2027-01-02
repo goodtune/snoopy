@@ -99,6 +99,9 @@ type Options struct {
 	// Begin, if not nil, is called before each request. It may return
 	// another context, and a function to call once the request is over.
 	Begin func(context.Context) (context.Context, func(Exchange))
+	// Sent, if not nil, is given each picture that the model has answered, as
+	// it was sent: a JPEG.
+	Sent func(picture []byte)
 }
 
 // Error is why there is no answer. Its text is fit for the log: it has
@@ -117,6 +120,7 @@ func (e *Error) Error() string { return e.reason }
 type Classifier struct {
 	cfg      Config
 	begin    func(context.Context) (context.Context, func(Exchange))
+	sent     func([]byte)
 	messages anthropic.MessageService
 	http     *http.Client
 	schema   map[string]any
@@ -124,7 +128,7 @@ type Classifier struct {
 
 // New returns a classifier. It connects to nothing yet.
 func New(cfg Config, o Options) *Classifier {
-	c := &Classifier{cfg: cfg, begin: o.Begin, schema: schema(cfg.Confidence != nil)}
+	c := &Classifier{cfg: cfg, begin: o.Begin, sent: o.Sent, schema: schema(cfg.Confidence != nil)}
 	if c.begin == nil {
 		c.begin = func(ctx context.Context) (context.Context, func(Exchange)) { return ctx, func(Exchange) {} }
 	}
@@ -172,6 +176,9 @@ func (c *Classifier) Classify(ctx context.Context, f activity.Frame) (activity.R
 	end(x)
 	if err != nil {
 		return activity.Result{}, err
+	}
+	if c.sent != nil {
+		c.sent(picture)
 	}
 	r.Source, r.Inference = activity.Remote, max(time.Since(start), 1)
 	return r, nil

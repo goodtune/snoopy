@@ -163,7 +163,7 @@ func (d *director) step(now time.Time) {
 		d.motion.screen(c, r, now)
 		d.base, d.msg, d.stamped = c, "", ""
 		d.seq = p.seq
-		d.screen.Store(&activity.Frame{Image: c, Rect: r, ID: p.seq})
+		d.screen.Store(&activity.Frame{Image: c, Rect: r, ID: p.seq, At: p.at, User: d.user})
 	}
 	d.uid = uid
 	d.in.show(d.msg)
@@ -364,8 +364,15 @@ func run(ctx context.Context, cfg Config, o Options, who sessions) error {
 	if st != nil {
 		wg.Go(func() { st.run(ctx) })
 	}
-	if cfg.Activity != ActivityOff {
-		wg.Go(func() { classify(ctx, cfg, dir.screen.Load, in) })
+	keep, tidy, err := newStills(cfg, o.Version, in)
+	if err != nil {
+		cancel(err)
+	}
+	if tidy != nil {
+		wg.Go(func() { tidy(ctx) })
+	}
+	if err == nil && cfg.Activity != ActivityOff {
+		wg.Go(func() { classify(ctx, cfg, dir.screen.Load, keep, in) })
 	}
 	if cfg.Discovery {
 		wg.Go(func() { dev.Discover(ctx) })

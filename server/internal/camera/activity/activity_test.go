@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -475,8 +476,10 @@ func TestSampler(t *testing.T) {
 			none   bool
 			logged strings.Builder
 			m      recorded
+			kept   []uint64
 		)
 		s := Sampler{
+			Keep: func(f Frame, _ Source) { kept = append(kept, f.ID) },
 			Classifier: fakeClassifier{func(f Frame) (Result, error) {
 				mu.Lock()
 				calls++
@@ -551,6 +554,10 @@ func TestSampler(t *testing.T) {
 		<-stopped
 		if d := time.Since(start); d <= 0 || d > 7*time.Second {
 			t.Errorf("stopped after %v", d)
+		}
+		// Each picture once, and only if a model has answered.
+		if !slices.Equal(kept, []uint64{1, 2, 3, 5, 4}) {
+			t.Errorf("kept %v", kept)
 		}
 	})
 }

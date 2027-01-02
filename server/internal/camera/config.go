@@ -58,6 +58,10 @@ type Config struct {
 	ActivityLimits   activity.Overrides // of what the model recommends
 	ActivityRemote   remote.Config
 
+	Frames     bool // save the pictures that are classified
+	FramesDir  string
+	FramesDays int
+
 	ShowVersion bool
 
 	machineID string // file with the machine ID
@@ -196,7 +200,7 @@ func fromEnv(fs *flag.FlagSet, lookupEnv func(string) (string, bool)) (errs []st
 		if v = strings.TrimSpace(v); !ok || v == "" || f.Name == "version" || f.Name == "password" {
 			return
 		}
-		if f.Name == "discovery" || f.Name == "video" {
+		if f.Name == "discovery" || f.Name == "video" || f.Name == "frames" {
 			switch strings.ToLower(v) {
 			case "yes":
 				v = "true"
@@ -277,6 +281,9 @@ func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Wr
 	fs.Var(Share{&c.ActivityLimits.Threshold}, "activity-threshold", usage("activity-threshold", "Least probability, `0-1`, of an activity; below it the screen counts as unknown (empty: what suits the model)"))
 	fs.Var(Share{&c.ActivityLimits.Margin}, "activity-margin", usage("activity-margin", "Least distance, `0-1`, to the second most probable activity; below it the screen counts as unknown (empty: what suits the model)"))
 	remoteFlags(fs, &c.ActivityRemote)
+	fs.BoolVar(&c.Frames, "frames", true, usage("frames", "With -activity: save each picture of the screen that is classified as a JPEG in -frames-dir (not what it was classified as)"))
+	fs.StringVar(&c.FramesDir, "frames-dir", "/var/lib/snoopy-camera/frames", usage("frames-dir", "Directory for those pictures"))
+	fs.IntVar(&c.FramesDays, "frames-days", 30, usage("frames-days", "Delete them after this many days (0 keeps them); on a nearly full disk (-video-free-gb) the oldest go earlier"))
 	fs.BoolVar(&c.ShowVersion, "version", false, "Print version information and exit")
 
 	envErrs := fromEnv(fs, lookupEnv)
@@ -362,6 +369,12 @@ func (c *Config) validate() error {
 	}
 	if c.VideoDays < 0 || c.VideoDays > 36500 || c.VideoFreeGB < 0 || c.VideoFreeGB > 1<<20 {
 		errs = append(errs, "-video-days and -video-free-gb must not be negative")
+	}
+	if !filepath.IsAbs(c.FramesDir) {
+		errs = append(errs, "-frames-dir must be an absolute path")
+	}
+	if c.FramesDays < 0 || c.FramesDays > 36500 {
+		errs = append(errs, "-frames-days must not be negative")
 	}
 	if c.ActivityInterval < time.Second {
 		errs = append(errs, "-activity-interval must be at least 1s")
