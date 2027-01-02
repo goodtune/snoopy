@@ -21,8 +21,9 @@ const (
 // Metrics receives what the sampler does.
 type Metrics interface {
 	// Classified is called for every completed classification, including
-	// one that repeats the last because the screen did not change.
-	Classified(Activity, Source)
+	// one that repeats the last because the screen did not change: once with
+	// the share 1, or for each of two activities with 0.5.
+	Classified(a Activity, s Source, share float64)
 	// Inferred is called with the time that each run of a model took, or each
 	// answer of a remote one.
 	Inferred(Source, time.Duration)
@@ -112,7 +113,12 @@ func (s *Sampler) work(ctx context.Context, frames <-chan Frame, idle chan<- str
 			default:
 				s.Metrics.Skipped(SkipUnchanged)
 			}
-			s.Metrics.Classified(r.Activity, r.Source)
+			if r.Second == "" {
+				s.Metrics.Classified(r.Activity, r.Source, 1)
+			} else {
+				s.Metrics.Classified(r.Activity, r.Source, 0.5)
+				s.Metrics.Classified(r.Second, r.Source, 0.5)
+			}
 		}
 		idle <- struct{}{}
 	}

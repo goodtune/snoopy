@@ -41,7 +41,7 @@ const (
 )
 
 const (
-	maxTokens   = 256 // the answer needs about 20
+	maxTokens   = 256 // the answer needs about 30
 	jpegQuality = 85
 )
 
@@ -99,6 +99,10 @@ type Options struct {
 	// Begin, if not nil, is called before each request. It may return
 	// another context, and a function to call once the request is over.
 	Begin func(context.Context) (context.Context, func(Exchange))
+	// Explain, if not nil, is called with what the model said and what became
+	// of it. It is for whoever tries the model by hand: the service must not
+	// set it, because it tells what is on the screen.
+	Explain func(string)
 }
 
 // Error is why there is no answer. Its text is fit for the log: it has
@@ -117,6 +121,7 @@ func (e *Error) Error() string { return e.reason }
 type Classifier struct {
 	cfg      Config
 	begin    func(context.Context) (context.Context, func(Exchange))
+	explain  func(string)
 	messages anthropic.MessageService
 	http     *http.Client
 	schema   map[string]any
@@ -124,7 +129,7 @@ type Classifier struct {
 
 // New returns a classifier. It connects to nothing yet.
 func New(cfg Config, o Options) *Classifier {
-	c := &Classifier{cfg: cfg, begin: o.Begin, schema: schema(cfg.Confidence != nil)}
+	c := &Classifier{cfg: cfg, begin: o.Begin, explain: o.Explain, schema: schema(cfg.Confidence != nil)}
 	if c.begin == nil {
 		c.begin = func(ctx context.Context) (context.Context, func(Exchange)) { return ctx, func(Exchange) {} }
 	}
@@ -185,8 +190,8 @@ func (c *Classifier) params(picture []byte) anthropic.MessageNewParams {
 	return anthropic.MessageNewParams{
 		Model:     c.cfg.Model,
 		MaxTokens: maxTokens,
-		// Without cache_control: this is about 300 tokens, Claude Haiku 5.5
-		// caches 512 or more, and every picture is new.
+		// Without cache_control: this is less than 512 tokens, Claude Haiku 5.5
+		// caches no less, and every picture is new.
 		System: []anthropic.TextBlockParam{{Text: systemPrompt}},
 		Messages: []anthropic.MessageParam{anthropic.NewUserMessage(
 			anthropic.NewImageBlockBase64(string(anthropic.Base64ImageSourceMediaTypeImageJPEG), base64.StdEncoding.EncodeToString(picture)),
@@ -247,38 +252,91 @@ func (c *Classifier) ask(ctx context.Context, picture []byte) (activity.Result, 
 	case m.StopReason != anthropic.StopReasonEndTurn:
 		return fail(Invalid, string(m.StopReason), "the model did not finish its answer")
 	}
-	r, ok := parse(m, c.cfg.Confidence)
+	r, a, ok := parse(m, c.cfg.Confidence)
 	if !ok {
-		return fail(Invalid, m.RawJSON(), "the answer is not one of the activities")
+		return fail(Invalid, m.RawJSON(), "the answer is not one or two of the activities")
+	}
+	if c.explain != nil {
+		c.explain(fmt.Sprintf("layout=%s terminal_shows_code=%v model=%v -> %s", a.Layout, *a.TerminalShowsCode, a.Activities, r.Names()))
 	}
 	x.Outcome = OK
 	return r, x, nil
 }
 
-// parse reads the answer from the last text in m.
-func parse(m *anthropic.Message, floor *float64) (activity.Result, bool) {
+// answer is what the model writes.
+type answer struct {
+	Layout            string   `json:"layout"`
+	TerminalShowsCode *bool    `json:"terminal_shows_code"`
+	Activities        []string `json:"activities"`
+	Confidence        *float64 `json:"confidence"`
+}
+
+// parse reads the answer from the last text in m. With a floor, the model's
+// confidence is in the whole answer: below it, both activities are dropped.
+func parse(m *anthropic.Message, floor *float64) (activity.Result, answer, bool) {
 	var text string
 	for _, b := range m.Content {
 		if t, ok := b.AsAny().(anthropic.TextBlock); ok {
 			text = t.Text
 		}
 	}
-	var a struct {
-		Activity   activity.Activity `json:"activity"`
-		Confidence *float64          `json:"confidence"`
+	var a answer
+	if json.Unmarshal([]byte(text), &a) != nil {
+		return activity.Result{}, answer{}, false
 	}
-	if json.Unmarshal([]byte(text), &a) != nil || a.Activity != activity.Unknown && !slices.Contains(activity.Activities[:], a.Activity) {
-		return activity.Result{}, false
+	r, ok := a.result()
+	if !ok {
+		return activity.Result{}, answer{}, false
 	}
-	r := activity.Result{Activity: a.Activity}
 	if floor == nil {
-		return r, true
+		return r, a, true
 	}
 	if a.Confidence == nil || *a.Confidence < 0 || *a.Confidence > 1 {
-		return activity.Result{}, false
+		return activity.Result{}, answer{}, false
 	}
 	if r.Score = *a.Confidence; r.Score < *floor {
-		r.Activity = activity.Unknown
+		r.Activity, r.Second = activity.Unknown, ""
+	}
+	return r, a, true
+}
+
+// result checks the answer, and makes the activities agree with what the model
+// said it sees:
+//
+//   - Unless the windows are side by side, only the first activity counts.
+//   - A name given twice, as for two terminals, is one activity. Unknown next to
+//     another one adds nothing, so that only the other one counts.
+//   - A terminal that shows code is software development, unless that is the
+//     other activity already.
+func (a answer) result() (activity.Result, bool) {
+	if a.TerminalShowsCode == nil || len(a.Activities) == 0 || len(a.Activities) > maxAnswers ||
+		a.Layout != single && a.Layout != overlapping && a.Layout != sideBySide {
+		return activity.Result{}, false
+	}
+	var found []activity.Activity
+	for _, name := range a.Activities {
+		i := slices.IndexFunc(labels, func(l label) bool { return l.name == name })
+		if i < 0 {
+			return activity.Result{}, false
+		}
+		found = append(found, labels[i].activity)
+	}
+	if a.Layout != sideBySide {
+		found = found[:1]
+	}
+	r := activity.Result{Activity: found[0]}
+	if len(found) == 2 && found[1] != found[0] && found[1] != activity.Unknown {
+		if r.Second = found[1]; r.Activity == activity.Unknown {
+			r.Activity, r.Second = r.Second, ""
+		}
+	}
+	if *a.TerminalShowsCode && r.Activity != activity.SoftwareDevelopment && r.Second != activity.SoftwareDevelopment {
+		switch activity.Terminal {
+		case r.Activity:
+			r.Activity = activity.SoftwareDevelopment
+		case r.Second:
+			r.Second = activity.SoftwareDevelopment
+		}
 	}
 	return r, true
 }

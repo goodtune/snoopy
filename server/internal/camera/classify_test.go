@@ -7,6 +7,8 @@ import (
 	"flag"
 	"fmt"
 	"image"
+	"math"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -59,16 +61,19 @@ func TestClassifyWithoutAModel(t *testing.T) {
 func TestActivityMetrics(t *testing.T) {
 	in, rec := watched(t)
 	var m activity.Metrics = in
-	m.Classified(activity.Gaming, activity.Local)
-	m.Classified(activity.Gaming, activity.Local)
-	m.Classified(activity.Gaming, activity.Remote)
-	m.Classified(activity.Unknown, activity.Local)
+	m.Classified(activity.Gaming, activity.Local, 1)
+	m.Classified(activity.Gaming, activity.Local, 1)
+	m.Classified(activity.Gaming, activity.Remote, 0.5)
+	m.Classified(activity.SoftwareDevelopment, activity.Remote, 0.5)
+	m.Classified(activity.Unknown, activity.Local, 1)
 	m.Inferred(activity.Local, 50*time.Millisecond)
 	m.Inferred(activity.Remote, time.Second)
 	m.Skipped(activity.SkipUnchanged)
 	local, far := attribute.String("source", "local"), attribute.String("source", "remote")
 	rec.Want(2, "snoopy.camera.activity.classifications", attribute.String("activity", "gaming"), local)
-	rec.Want(1, "snoopy.camera.activity.classifications", attribute.String("activity", "gaming"), far)
+	rec.Want(0.5, "snoopy.camera.activity.classifications", attribute.String("activity", "gaming"), far)
+	rec.Want(0.5, "snoopy.camera.activity.classifications", attribute.String("activity", "software_development"), far)
+	rec.Want(4, "snoopy.camera.activity.classifications")
 	rec.Want(1, "snoopy.camera.activity.classifications", attribute.String("activity", "unknown"), local)
 	rec.Want(1, "snoopy.camera.activity.inference.duration", local)
 	rec.Want(1, "snoopy.camera.activity.inference.duration", far)
@@ -210,6 +215,30 @@ func TestRemoteActivity(t *testing.T) {
 	} {
 		if got := rec.Logs(what); len(got) != n {
 			t.Errorf("%q logged %d times, want %d", what, len(got), n)
+		}
+	}
+}
+
+// Two activities on one picture share its 1, and the log does not name them.
+func TestRemoteActivityOnASplitScreen(t *testing.T) {
+	s := remotetest.New(t, remotetest.Activity("coding", "gaming"))
+	const name = "snoopy.camera.activity.classifications"
+	rec := remotely(t, s.URL, remotetest.Key, func(rec *telemetrytest.Recorder) {
+		until(t, "answers", func() bool { v, _ := rec.Value(name); return v >= 5 })
+	})
+	n, _ := rec.Value(name)
+	source := attribute.String("source", "remote")
+	if n != math.Trunc(n) {
+		t.Errorf("the pictures add up to %v", n)
+	}
+	rec.Want(n/2, name, attribute.String("activity", "software_development"), source)
+	rec.Want(n/2, name, attribute.String("activity", "gaming"), source)
+	if got := slices.Concat(rec.Logs("gaming"), rec.Logs("software_development"), rec.Logs("coding"), rec.Logs("side_by_side")); len(got) != 0 {
+		t.Errorf("logged: %+v", got)
+	}
+	for _, sp := range rec.AllSpans() {
+		if len(sp.Attributes()) > 2 { // the result and the status, as in TestRemoteActivity
+			t.Errorf("span attributes: %v", sp.Attributes())
 		}
 	}
 }

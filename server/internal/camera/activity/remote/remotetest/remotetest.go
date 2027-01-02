@@ -19,6 +19,7 @@ type Request struct {
 	Path   string
 	Header http.Header
 	Body   map[string]any
+	Raw    []byte // the body as it was sent
 }
 
 // Server answers with Reply until it is changed with Set.
@@ -56,7 +57,7 @@ func (s *Server) Requests() []Request {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b, err := io.ReadAll(r.Body)
-	got := Request{Path: r.Method + " " + r.URL.Path, Header: r.Header}
+	got := Request{Path: r.Method + " " + r.URL.Path, Header: r.Header, Raw: b}
 	if err != nil || json.Unmarshal(b, &got.Body) != nil {
 		s.t.Errorf("unreadable request: %v", err)
 	}
@@ -92,8 +93,21 @@ func Message(text, stopReason string) http.HandlerFunc {
 	}
 }
 
-// Activity answers with the name of an activity.
-func Activity(name string) http.HandlerFunc { return Message(`{"activity":"`+name+`"}`, "end_turn") }
+// Activity answers with activities, by the model's names for them (see
+// remote/prompt.go). Two are for windows side by side.
+func Activity(names ...string) http.HandlerFunc {
+	layout := "single"
+	if len(names) > 1 {
+		layout = "side_by_side"
+	}
+	return Answer(layout, false, names...)
+}
+
+// Answer answers with everything that the model is asked.
+func Answer(layout string, terminalShowsCode bool, names ...string) http.HandlerFunc {
+	b, _ := json.Marshal(map[string]any{"layout": layout, "terminal_shows_code": terminalShowsCode, "activities": names})
+	return Message(string(b), "end_turn")
+}
 
 // Status answers with an error.
 func Status(code int, text string) http.HandlerFunc {

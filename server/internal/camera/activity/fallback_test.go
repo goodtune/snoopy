@@ -12,10 +12,10 @@ import (
 	"time"
 )
 
-// scripted answers with a, or fails with err, and counts.
+// scripted answers with a and b, or fails with err, and counts.
 type scripted struct {
 	mu    sync.Mutex // for tests in which a Sampler asks
-	a     Activity
+	a, b  Activity
 	from  Source
 	err   error
 	calls int
@@ -25,7 +25,7 @@ func (c *scripted) Classify(context.Context, Frame) (Result, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.calls++
-	return Result{Activity: c.a, Source: c.from, Inference: time.Millisecond}, c.err
+	return Result{Activity: c.a, Second: c.b, Source: c.from, Inference: time.Millisecond}, c.err
 }
 
 func (c *scripted) fix() {
@@ -237,6 +237,24 @@ func TestFallbackIsOnlyForNow(t *testing.T) {
 			m.expect(t, "answered", sampled{"gaming": 720, "skipped unchanged": 720})
 			requests(t, "answered", remote, 2)
 			requests(t, "local", local, 1)
+		})
+	})
+	t.Run("two activities", func(t *testing.T) {
+		remote, local := &scripted{a: SoftwareDevelopment, b: Gaming, from: Remote, err: broken}, &scripted{a: Terminal, from: Local}
+		still(t, 5*time.Second, remote, local, func(wait func(time.Duration), m *recorded) {
+			// The local model has one, which is only for now.
+			m.expect(t, "failed", sampled{"terminal": 1, "inferred 1ms": 1})
+			remote.fix()
+			wait(15 * time.Second)
+			m.expect(t, "asked again", sampled{"terminal": 2, "0.5 remote software_development": 1, "0.5 remote gaming": 1, "inferred 1ms": 1, "skipped unchanged": 2})
+			wait(time.Hour)
+			m.expect(t, "answered", sampled{"0.5 remote software_development": 720, "0.5 remote gaming": 720, "skipped unchanged": 720})
+			requests(t, "answered", remote, 2)
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if m.total != 724 { // one for each sample
+				t.Errorf("724 samples add up to %v", m.total)
+			}
 		})
 	})
 	t.Run("every sample at 15s", func(t *testing.T) {

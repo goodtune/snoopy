@@ -29,8 +29,12 @@ const (
 // ONCE FOR EACH SIZE AND COSTS MONEY (about 0.03 US dollars for 100 pictures),
 // so it runs only if it is given pictures and a key:
 //
+// A picture has one label. If the model names two activities, it is right if the
+// label is one of them; the table says how often it named two.
+//
 //   - SNOOPY_TEST_ACTIVITY_IMAGES: a directory for each activity, and one
-//     called unknown, with pictures of whole screens (JPEG, PNG or WebP)
+//     called unknown, with pictures of whole screens (JPEG, PNG or WebP);
+//     testdata/screens/render.js makes a few synthetic ones
 //   - SNOOPY_TEST_ACTIVITY_REMOTE_KEY, or else ANTHROPIC_API_KEY
 //   - SNOOPY_TEST_ACTIVITY_REMOTE_URL and _MODEL, if not the defaults
 //   - SNOOPY_TEST_ACTIVITY_REMOTE_SIZES, if not 1280x720,640x360,320x180
@@ -67,8 +71,8 @@ func TestEvaluateRemote(t *testing.T) {
 		t.Fatal("there are no pictures in " + root)
 	}
 	var table strings.Builder
-	table.WriteString("\n| Size | Activities: right | unknown | wrong | Others: right | wrong | Failed | Median | p95 | Input tokens | Output tokens | $ per request | $ per hour at 5 s |\n" +
-		"| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	table.WriteString("\n| Size | Activities: right | unknown | wrong | Others: right | wrong | Two activities | Failed | Median | p95 | Input tokens | Output tokens | $ per request | $ per hour at 5 s |\n" +
+		"| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 	total := 0.0
 	for _, size := range strings.Split(cmp.Or(os.Getenv("SNOOPY_TEST_ACTIVITY_REMOTE_SIZES"), "1280x720,640x360,320x180"), ",") {
 		c := Config{URL: cmp.Or(os.Getenv("SNOOPY_TEST_ACTIVITY_REMOTE_URL"), DefaultURL), Key: key,
@@ -77,10 +81,10 @@ func TestEvaluateRemote(t *testing.T) {
 			t.Fatalf("size %q: %v", size, err)
 		}
 		var (
-			x                                              Exchange
-			input, output                                  int64
-			right, unknown, wrong, rejected, taken, failed int
-			took                                           []time.Duration
+			x                                                   Exchange
+			input, output                                       int64
+			right, unknown, wrong, rejected, taken, two, failed int
+			took                                                []time.Duration
 		)
 		cl := New(c, Options{Begin: func(ctx context.Context) (context.Context, func(Exchange)) {
 			return ctx, func(now Exchange) { x = now }
@@ -100,20 +104,23 @@ func TestEvaluateRemote(t *testing.T) {
 				continue
 			}
 			took = append(took, r.Inference)
+			if r.Second != "" {
+				two++
+			}
 			switch {
 			case p.want == activity.Unknown && r.Activity == p.want:
 				rejected++
 			case p.want == activity.Unknown:
 				taken++
-			case r.Activity == p.want:
+			case r.Activity == p.want || r.Second == p.want:
 				right++
 			case r.Activity == activity.Unknown:
 				unknown++
 			default:
 				wrong++
 			}
-			if r.Activity != p.want {
-				t.Logf("%s, %s: %s", size, p.name, r.Activity)
+			if r.Activity != p.want || r.Second != "" {
+				t.Logf("%s, %s: %s", size, p.name, r.Names())
 			}
 		}
 		_ = cl.Close()
@@ -124,7 +131,7 @@ func TestEvaluateRemote(t *testing.T) {
 		n := float64(len(pictures))
 		cost := float64(input)*inputPrice + float64(output)*outputPrice
 		total += cost
-		fmt.Fprintf(&table, "| %s | %d | %d | %d | %d | %d | %d | %v | %v | %.0f | %.0f | %.6f | %.3f |\n", size, right, unknown, wrong, rejected, taken, failed,
+		fmt.Fprintf(&table, "| %s | %d | %d | %d | %d | %d | %d | %d | %v | %v | %.0f | %.0f | %.6f | %.3f |\n", size, right, unknown, wrong, rejected, taken, two, failed,
 			took[len(took)/2].Round(time.Millisecond), took[len(took)*95/100].Round(time.Millisecond),
 			float64(input)/n, float64(output)/n, cost/n, cost/n*720)
 	}

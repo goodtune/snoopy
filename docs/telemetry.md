@@ -208,10 +208,10 @@ decoded, and the last five are absent.
 | `snoopy.camera.encoder.restarts` | counter, `{restart}` | | Times that ffmpeg ended and was started again |
 | `snoopy.camera.video.bytes` | counter, By | | Video written to the disk |
 | `snoopy.camera.video.frames.dropped` | counter, `{frame}` | | Frames not saved because the disk was too slow |
-| `snoopy.camera.activity.classifications` | counter, `{classification}` | `activity`: `gaming`, `terminal`, `web_browsing`, `software_development`, `office_productivity`, `video_playback`, `messaging`, `desktop`, `unknown`; `source`: `local`, `remote` (where the model runs) | Completed [classifications](camera.md#activity-classification) of the screen, one every five seconds while it is live; in Prometheus `snoopy_camera_activity_classifications_total`. Every such sample counts, also one that repeats the last answer because the screen did not change, so it can be higher than `snoopy.camera.activity.remote.requests` with `result` = `ok` |
+| `snoopy.camera.activity.classifications` | counter, `{classification}` | `activity`: `gaming`, `terminal`, `web_browsing`, `software_development`, `office_productivity`, `video_playback`, `messaging`, `desktop`, `unknown`; `source`: `local`, `remote` (where the model runs) | Completed [classifications](camera.md#activity-classification) of the screen, one every five seconds while it is live; in Prometheus `snoopy_camera_activity_classifications_total`. Every such sample counts, also one that repeats the last answer because the screen did not change. A picture adds 1 in total: 1 for its activity, or 0.5 for each of two that [share the screen](camera.md#activity-classification) (only from `remote`), so the value can be a fraction. The number of samples can be higher than `snoopy.camera.activity.remote.requests` with `result` = `ok` |
 | `snoopy.camera.activity.inference.duration` | histogram, s | `source`: `local`, `remote` | How long the model took for each answer; for a remote one, the whole request |
 | `snoopy.camera.activity.skipped` | counter, `{sample}` | `reason`: `not_live` (locked, or no picture), `unchanged` (counted again), `busy` (the last one is not finished), `error` (also without a local model while the remote one fails) | Times that there was no new answer |
-| `snoopy.camera.activity.remote.requests` | counter, `{request}` | `result`: `ok`, `error`, `timeout`, `refused`, `rate_limited`, `invalid` (not one of the activities, or cut short), `breaker_open` (not sent, because the last ones failed; counted once for each new picture, not again while the screen stays the same) | Pictures for the [remote model](camera.md#use-a-remote-model). After a failure, the same picture [can be sent again](camera.md#when-it-fails) |
+| `snoopy.camera.activity.remote.requests` | counter, `{request}` | `result`: `ok`, `error`, `timeout`, `refused`, `rate_limited`, `invalid` (not one or two of the activities, or cut short), `breaker_open` (not sent, because the last ones failed; counted once for each new picture, not again while the screen stays the same) | Pictures for the [remote model](camera.md#use-a-remote-model). After a failure, the same picture [can be sent again](camera.md#when-it-fails) |
 | `snoopy.camera.activity.remote.tokens` | counter, `{token}` | `type`: `input`, `output` | Tokens that the remote model reported, and charges for |
 | `snoopy.camera.activity.fallbacks` | counter, `{classification}` | | Times that the local model was asked because the remote one had no answer. If the remote model fails again on a screen that stays the same, the last local answer counts on and this does not increase |
 | `http.client.request.duration` | histogram, s | `http.request.method`, `http.response.status_code`, `error.type`, ... | Requests to the remote model |
@@ -220,7 +220,9 @@ decoded, and the last five are absent.
 The `snoopy.camera.activity` metrics are there only if classification is on. The
 share of each activity in the last hour, in PromQL:
 `sum by (activity) (increase(snoopy_camera_activity_classifications_total[1h])) * 5 / 60`
-gives minutes, at the default interval. If there is no local model, the screen
+gives minutes, at the default interval. Half a picture for each of two activities
+keeps such sums and shares right, but a panel or a query that expects whole
+numbers, for example one that shows no decimals, can be off by one half. If there is no local model, the screen
 counts as `unknown` from `remote` while the remote one fails. What the remote
 model cost in the last day, in US dollars at the prices of Claude Haiku 5.5:
 `sum(increase(snoopy_camera_activity_remote_tokens_total{type="input"}[1d])) * 0.1e-6 + sum(increase(snoopy_camera_activity_remote_tokens_total{type="output"}[1d])) * 0.5e-6`.
