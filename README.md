@@ -16,7 +16,9 @@ It has four parts, all in one package:
   that gets the live picture from the recorders and shows it on the network,
   after a sign-in, as an ONVIF network camera: to a video recorder such as
   UniFi Protect, to players such as VLC and to the hub
-  ([snoopy-camera](#watch-the-screen-snoopy-camera)).
+  ([snoopy-camera](#watch-the-screen-snoopy-camera)). It can also count what the
+  screen is used for, with a model on the computer or, only if you choose that,
+  a remote one.
 - **Hub** (`snoopy-hub`, optional, one per network): a web app on the usual
   HTTPS port that lists every desktop running `snoopy-camera` and shows their
   screens, one at a time or several together
@@ -42,6 +44,9 @@ capturing long-running screen activity without manual effort.
   (digest sign-in: the password does not cross the network). The video itself
   is not encrypted, so open its ports only to the viewers that need them
   ([firewall](docs/camera.md#firewall)).
+- With `SNOOPY_CAMERA_ACTIVITY=remote`, and only then, `snoopy-camera` sends
+  pictures of the whole screen to the model that you configure
+  ([privacy](docs/camera.md#use-a-remote-model)).
 - `snoopy-hub` shows the screens of many desktops to whoever can open it: give
   it a password too ([security](docs/hub.md#security-and-privacy)).
 
@@ -71,6 +76,27 @@ sudo dnf install https://github.com/goodtune/snoopy/releases/download/v0.1.0/sno
 wget https://github.com/goodtune/snoopy/releases/download/v0.1.0/snoopy_0.1.0_amd64.deb
 sudo apt install ./snoopy_0.1.0_amd64.deb
 ```
+
+**Another package named `snoopy`.** Fedora and EPEL ship an unrelated `snoopy`
+(it logs commands to syslog) with a higher version, 2.5.2. So `dnf upgrade` and
+GNOME Software can offer it as an update, which would replace this one. Exclude
+it from every repository that has it: on Fedora, add this line to the sections
+`[fedora]` in `/etc/yum.repos.d/fedora.repo` and `[updates]` in
+`/etc/yum.repos.d/fedora-updates.repo`, and with EPEL to `[epel]` in its file:
+
+```ini
+excludepkgs=snoopy
+```
+
+With dnf5 (Fedora 41 or later), this command does the same for dnf. It leaves
+those files alone and writes to `/etc/dnf/repos.override.d/`, which GNOME
+Software may not read on older releases of Fedora:
+
+```bash
+sudo dnf config-manager setopt fedora.excludepkgs=snoopy updates.excludepkgs=snoopy
+```
+
+Installing or upgrading from the rpm of a release, as above, is not affected.
 
 The packages install `/usr/bin/snoopy`, the user unit
 `/usr/lib/systemd/user/snoopy.service` and
@@ -122,6 +148,21 @@ systemctl --user daemon-reload
 systemctl --user enable --now snoopy.service
 snoopy -version
 ```
+
+### Upgrading to 0.8.0
+
+Nothing has to change in a configuration that works with 0.7.0. What is new
+concerns only the camera's optional
+[activity classification](docs/camera.md#activity-classification):
+
+- `SNOOPY_CAMERA_ACTIVITY` now takes `off` (the default), `local` or `remote`.
+  The values of 0.7.0 still work: `1`, `true` and `yes` mean `local`, and `0`,
+  `false` and `no` mean `off`. Nothing but `remote` sends pictures anywhere. The
+  model that `fetch-model` or `import-model` installed stays valid.
+- If you have it on and export metrics: `snoopy.camera.activity.classifications`
+  and `snoopy.camera.activity.inference.duration` now have an attribute
+  `source` (`local` or `remote`), so they are new series. Queries that sum by
+  `activity`, as in the [telemetry guide](docs/telemetry.md#camera), still work.
 
 ### Upgrading to 0.7.0
 
@@ -323,8 +364,10 @@ sudo systemctl enable --now snoopy-camera.service
 | 3702/udp | ONVIF discovery |
 
 It can also count what the screen is used for (gaming, web browsing, messaging
-and so on), worked out on the computer itself. That is off by default and needs
-a model, which `sudo snoopy-camera fetch-model` downloads: see
+and so on). That is off by default. It can be worked out on the computer itself,
+with a model that `sudo snoopy-camera fetch-model` downloads, or by a remote
+model through the Anthropic Messages API or your own gateway. **The remote one
+gets pictures of the whole screen**, so nothing but your setting turns it on: see
 [activity classification](docs/camera.md#activity-classification).
 
 See [docs/camera.md](docs/camera.md) for adopting it in a video recorder, the

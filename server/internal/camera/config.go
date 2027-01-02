@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"github.com/google/uuid"
 
 	"snoopy/internal/camera/activity"
+	"snoopy/internal/camera/activity/remote"
 	"snoopy/internal/camera/frames"
 )
 
@@ -49,16 +51,166 @@ type Config struct {
 	VideoDays     int
 	VideoFreeGB   int
 
-	Activity         bool
+	Activity         ActivityMode
 	ActivityInterval time.Duration
 	ActivityModel    string
 	ActivityLibrary  string
 	ActivityLimits   activity.Overrides // of what the model recommends
+	ActivityRemote   remote.Config
 
 	ShowVersion bool
 
 	machineID string // file with the machine ID
 	stateDir  string // "": keep nothing
+}
+
+// ActivityMode is who classifies the screen. Each step is for the
+// administrator to take, because the last one sends pictures away.
+type ActivityMode string
+
+// Modes.
+const (
+	ActivityOff    ActivityMode = "off"
+	ActivityLocal  ActivityMode = "local"
+	ActivityRemote ActivityMode = "remote" // and the local model, if it fails
+)
+
+func (m *ActivityMode) String() string { return string(*m) }
+
+// Set implements flag.Value. Up to version 0.7.0 the setting was a switch.
+func (m *ActivityMode) Set(v string) error {
+	switch v = strings.ToLower(v); v {
+	case string(ActivityOff), string(ActivityLocal), string(ActivityRemote):
+		*m = ActivityMode(v)
+		return nil
+	case "yes":
+		v = "true"
+	case "no":
+		v = "false"
+	}
+	on, err := strconv.ParseBool(v)
+	if err != nil {
+		return errors.New("must be off, local or remote")
+	}
+	if *m = ActivityOff; on {
+		*m = ActivityLocal
+	}
+	return nil
+}
+
+// IsBoolFlag lets -activity alone mean what it did when it was a switch. A
+// mode has to follow an equals sign: -activity=remote.
+func (*ActivityMode) IsBoolFlag() bool { return true }
+
+// box is a flag for a size, WIDTHxHEIGHT.
+type box struct{ w, h *int }
+
+func (b box) String() string {
+	if b.w == nil {
+		return ""
+	}
+	return fmt.Sprintf("%dx%d", *b.w, *b.h)
+}
+
+// Set implements flag.Value.
+func (b box) Set(v string) error {
+	w, h, ok := strings.Cut(strings.ToLower(v), "x")
+	x, errW := strconv.Atoi(w)
+	y, errH := strconv.Atoi(h)
+	if !ok || errW != nil || errH != nil {
+		return errors.New("must be WIDTHxHEIGHT, e.g. 1280x720")
+	}
+	*b.w, *b.h = x, y
+	return nil
+}
+
+// The credentials for the remote model. They are not flags: other users can
+// see command lines.
+const (
+	remoteKey       = "activity-remote-key"
+	remoteAuthToken = "activity-remote-auth-token"
+)
+
+// remoteFlags defines the settings of the remote model, with their defaults.
+func remoteFlags(fs *flag.FlagSet, r *remote.Config) {
+	r.Width, r.Height = remote.DefaultWidth, remote.DefaultHeight
+	fs.StringVar(&r.URL, "activity-remote-url", remote.DefaultURL, usage("activity-remote-url", "With -activity=remote: base URL (without /v1) of the Anthropic Messages API, or of a gateway that offers it, which gets pictures of the whole screen. The key is only an environment variable: "+EnvName(remoteKey)))
+	fs.StringVar(&r.Model, "activity-remote-model", remote.DefaultModel, usage("activity-remote-model", "Model to ask there"))
+	fs.DurationVar(&r.Timeout, "activity-remote-timeout", remote.DefaultTimeout, usage("activity-remote-timeout", "How long to wait for its answer"))
+	fs.Var(box{&r.Width, &r.Height}, "activity-remote-size", usage("activity-remote-size", "Largest picture to send, `WIDTHxHEIGHT`; the screen is scaled down to fit"))
+	fs.Var(Share{&r.Confidence}, "activity-remote-confidence", usage("activity-remote-confidence", "How confident, `0-1`, the model has to say it is; below it the screen counts as unknown (empty: do not ask)"))
+}
+
+func remoteCredentials(lookupEnv func(string) (string, bool), r *remote.Config) {
+	get := func(name string) string { v, _ := lookupEnv(EnvName(name)); return strings.TrimSpace(v) }
+	r.Key, r.AuthToken = get(remoteKey), get(remoteAuthToken)
+}
+
+// RemoteFromEnv returns the settings of the remote model alone, for a command
+// that tries it.
+func RemoteFromEnv(lookupEnv func(string) (string, bool)) (remote.Config, error) {
+	var r remote.Config
+	fs := flag.NewFlagSet("", flag.ContinueOnError)
+	remoteFlags(fs, &r)
+	errs := fromEnv(fs, lookupEnv)
+	remoteCredentials(lookupEnv, &r)
+	if errs = append(errs, checkRemote(r)...); len(errs) > 0 {
+		return r, errors.New(strings.Join(errs, "; "))
+	}
+	return r, nil
+}
+
+// checkRemote returns what is wrong with r. The URL is not repeated: someone
+// may have put a password into it.
+func checkRemote(r remote.Config) (errs []string) {
+	u, err := url.Parse(r.URL)
+	switch {
+	case err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Hostname() == "" || u.RawQuery != "" || u.Fragment != "":
+		errs = append(errs, "-activity-remote-url must be like https://gateway.example.com")
+	case u.User != nil:
+		errs = append(errs, "-activity-remote-url must not contain a user name or password: set "+EnvName(remoteKey))
+	case strings.HasSuffix(strings.TrimRight(u.Path, "/"), "/v1"):
+		errs = append(errs, "-activity-remote-url must not end in /v1, which is added")
+	}
+	if strings.TrimSpace(r.Model) == "" {
+		errs = append(errs, "-activity-remote-model must not be empty")
+	}
+	if r.Timeout < time.Second || r.Timeout > 2*time.Minute {
+		errs = append(errs, "-activity-remote-timeout must be 1s-2m")
+	}
+	if r.Width < 160 || r.Width > 3840 || r.Height < 90 || r.Height > 2160 {
+		errs = append(errs, "-activity-remote-size must be between 160x90 and 3840x2160")
+	}
+	if r.Key != "" && r.AuthToken != "" {
+		errs = append(errs, fmt.Sprintf("set only one of %s and %s", EnvName(remoteKey), EnvName(remoteAuthToken)))
+	}
+	return errs
+}
+
+// fromEnv makes the environment's values the flags' defaults, so that -help
+// shows what is in effect, and returns what is wrong with them. The password
+// is left to the caller.
+func fromEnv(fs *flag.FlagSet, lookupEnv func(string) (string, bool)) (errs []string) {
+	fs.VisitAll(func(f *flag.Flag) {
+		v, ok := lookupEnv(EnvName(f.Name))
+		if v = strings.TrimSpace(v); !ok || v == "" || f.Name == "version" || f.Name == "password" {
+			return
+		}
+		if f.Name == "discovery" || f.Name == "video" {
+			switch strings.ToLower(v) {
+			case "yes":
+				v = "true"
+			case "no":
+				v = "false"
+			}
+		}
+		if err := f.Value.Set(v); err != nil {
+			errs = append(errs, fmt.Sprintf("%s=%q: %v", EnvName(f.Name), v, err))
+			return
+		}
+		f.DefValue = f.Value.String()
+	})
+	return errs
 }
 
 // Share is a flag for a number from 0 to 1 that may be left out (nil).
@@ -91,11 +243,11 @@ func usage(name, text string) string { return fmt.Sprintf("%s (env %s)", text, E
 // ParseConfig builds the configuration from the environment and the command
 // line (flag > SNOOPY_CAMERA_* > built-in default). It writes -help output
 // to out. Errors wrap flag.ErrHelp for -help; any other error means exit
-// status 2. The password never appears in the help text or in an error.
+// status 2. The password and the keys never appear in the help text or in an error.
 func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Writer) (Config, error) {
 	fs := flag.NewFlagSet("snoopy-camera", flag.ContinueOnError)
 	fs.SetOutput(out)
-	c := Config{machineID: "/etc/machine-id", stateDir: os.Getenv("STATE_DIRECTORY")}
+	c := Config{Activity: ActivityOff, machineID: "/etc/machine-id", stateDir: os.Getenv("STATE_DIRECTORY")}
 	var size, idle string
 	fs.StringVar(&c.Addr, "addr", "0.0.0.0", usage("addr", "Bind address for ONVIF and RTSP"))
 	fs.IntVar(&c.ONVIFPort, "onvif-port", 8000, usage("onvif-port", "ONVIF port (HTTP)"))
@@ -118,41 +270,16 @@ func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Wr
 	fs.DurationVar(&c.VideoSegment, "video-segment", 30*time.Minute, usage("video-segment", "Length of one video file"))
 	fs.IntVar(&c.VideoDays, "video-days", 30, usage("video-days", "Delete saved video after this many days (0 keeps it)"))
 	fs.IntVar(&c.VideoFreeGB, "video-free-gb", 10, usage("video-free-gb", "Gigabytes to leave free on the disk: the oldest video is deleted first"))
-	fs.BoolVar(&c.Activity, "activity", false, usage("activity", "Classify what is on the screen (gaming, terminal, web_browsing...) on this computer and count it in the metrics; needs a model: run snoopy-camera fetch-model"))
+	fs.Var(&c.Activity, "activity", usage("activity", "Classify what is on the screen (gaming, terminal, web_browsing...) and count it in the metrics. `MODE` is off, local (on this computer; needs a model: run snoopy-camera fetch-model) or remote (SENDS PICTURES OF THE SCREEN to -activity-remote-url, and uses the local model if that fails); write -activity=MODE"))
 	fs.DurationVar(&c.ActivityInterval, "activity-interval", 5*time.Second, usage("activity-interval", "How often to classify the screen"))
 	fs.StringVar(&c.ActivityModel, "activity-model", activity.DefaultDir, usage("activity-model", "Directory with the model, as made by snoopy-camera fetch-model or import-model"))
 	fs.StringVar(&c.ActivityLibrary, "activity-library", activity.DefaultLibrary, usage("activity-library", "ONNX Runtime library that runs the model"))
 	fs.Var(Share{&c.ActivityLimits.Threshold}, "activity-threshold", usage("activity-threshold", "Least probability, `0-1`, of an activity; below it the screen counts as unknown (empty: what suits the model)"))
 	fs.Var(Share{&c.ActivityLimits.Margin}, "activity-margin", usage("activity-margin", "Least distance, `0-1`, to the second most probable activity; below it the screen counts as unknown (empty: what suits the model)"))
+	remoteFlags(fs, &c.ActivityRemote)
 	fs.BoolVar(&c.ShowVersion, "version", false, "Print version information and exit")
 
-	// Environment values become the flags' defaults, so -help shows what is
-	// in effect, except for the password.
-	var envErrs []string
-	var envPassword string
-	fs.VisitAll(func(f *flag.Flag) {
-		v, ok := lookupEnv(EnvName(f.Name))
-		if v = strings.TrimSpace(v); !ok || v == "" || f.Name == "version" {
-			return
-		}
-		if f.Name == "password" {
-			envPassword = v
-			return
-		}
-		if f.Name == "discovery" || f.Name == "video" || f.Name == "activity" {
-			switch strings.ToLower(v) {
-			case "yes":
-				v = "true"
-			case "no":
-				v = "false"
-			}
-		}
-		if err := f.Value.Set(v); err != nil {
-			envErrs = append(envErrs, fmt.Sprintf("%s=%q: %v", EnvName(f.Name), v, err))
-			return
-		}
-		f.DefValue = f.Value.String()
-	})
+	envErrs := fromEnv(fs, lookupEnv)
 
 	if err := fs.Parse(args); err != nil {
 		return c, err
@@ -167,8 +294,10 @@ func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Wr
 		return c, fmt.Errorf("invalid environment: %s", strings.Join(envErrs, "; "))
 	}
 	if c.Password = *password; c.Password == "" {
-		c.Password = envPassword
+		v, _ := lookupEnv(EnvName("password"))
+		c.Password = strings.TrimSpace(v)
 	}
+	remoteCredentials(lookupEnv, &c.ActivityRemote)
 	if c.Name == "" {
 		h, err := os.Hostname()
 		if err != nil {
@@ -185,12 +314,8 @@ func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Wr
 			c.IdlePanels = append(c.IdlePanels, p)
 		}
 	}
-	w, h, ok := strings.Cut(strings.ToLower(size), "x")
-	var errW, errH error
-	c.Width, errW = strconv.Atoi(w)
-	c.Height, errH = strconv.Atoi(h)
-	if !ok || errW != nil || errH != nil {
-		return c, fmt.Errorf("-size %q: must be WIDTHxHEIGHT, e.g. 1920x1080", size)
+	if err := (box{&c.Width, &c.Height}).Set(size); err != nil {
+		return c, fmt.Errorf("-size %q: %w", size, err)
 	}
 	return c, c.validate()
 }
@@ -244,6 +369,7 @@ func (c *Config) validate() error {
 	if !filepath.IsAbs(c.ActivityModel) || !filepath.IsAbs(c.ActivityLibrary) {
 		errs = append(errs, "-activity-model and -activity-library must be absolute paths")
 	}
+	errs = append(errs, checkRemote(c.ActivityRemote)...)
 	if c.MAC != "" {
 		m, err := net.ParseMAC(c.MAC)
 		if err != nil || len(m) != 6 {

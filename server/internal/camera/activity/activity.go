@@ -1,7 +1,8 @@
 // Package activity tells roughly what someone is doing on the screen, by
 // comparing its picture with descriptions of a few activities (zero-shot
-// classification with a CLIP-family model). Everything happens in this
-// process: nothing is sent anywhere.
+// classification with a CLIP-family model). Everything in this package
+// happens in this process: nothing is sent anywhere. Package remote asks a
+// model elsewhere instead, and Fallback combines the two.
 //
 // Only the image encoder runs here. What the descriptions (prompts.go) mean
 // to the model is worked out beforehand by "snoopy-camera fetch-model" or
@@ -13,6 +14,7 @@
 package activity
 
 import (
+	"context"
 	"errors"
 	"image"
 	"math"
@@ -63,15 +65,34 @@ type Result struct {
 	// Scores are the probabilities of Activities, in their order.
 	Scores [len(Activities)]float64
 
+	Source Source // which model answered
+
+	// NoAnswer means that there was no model to ask, so that the activity is
+	// Unknown only for now.
+	NoAnswer bool
+
+	// Provisional means that a better answer may come later: the classifier
+	// should be given the same picture again, and decides when to try.
+	Provisional bool
+
 	// Inference is how long the model ran, or 0 if it did not have to
 	// because the screen looks as it did the last time.
 	Inference time.Duration
 }
 
+// Source is where a model runs.
+type Source string
+
+// Sources.
+const (
+	Local  Source = "local"
+	Remote Source = "remote"
+)
+
 // Classifier classifies one picture at a time; it is not safe for
 // concurrent use.
 type Classifier interface {
-	Classify(Frame) (Result, error)
+	Classify(context.Context, Frame) (Result, error)
 	Close() error
 }
 
@@ -96,7 +117,7 @@ type Info struct {
 // decide turns an image embedding into a result. It answers Unknown unless
 // the best match passes both limits, and for anything that is not a number.
 func (m *Model) decide(embedding []float32, l Limits) Result {
-	r := Result{Activity: Unknown}
+	r := Result{Activity: Unknown, Source: Local}
 	var norm float64
 	for _, v := range embedding {
 		norm += float64(v) * float64(v)

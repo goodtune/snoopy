@@ -22,9 +22,10 @@ const (
 type Metrics interface {
 	// Classified is called for every completed classification, including
 	// one that repeats the last because the screen did not change.
-	Classified(Activity)
-	// Inferred is called with the time that each run of the model took.
-	Inferred(time.Duration)
+	Classified(Activity, Source)
+	// Inferred is called with the time that each run of a model took, or each
+	// answer of a remote one.
+	Inferred(Source, time.Duration)
 	// Skipped is called when a sample did not run the model.
 	Skipped(Skip)
 }
@@ -53,7 +54,7 @@ func (s *Sampler) run(ctx context.Context, ticks <-chan time.Time) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.work(work, idle)
+		s.work(ctx, work, idle)
 	}()
 	defer func() {
 		close(work)
@@ -80,19 +81,20 @@ func (s *Sampler) run(ctx context.Context, ticks <-chan time.Time) {
 	}
 }
 
-func (s *Sampler) work(frames <-chan Frame, idle chan<- struct{}) {
+func (s *Sampler) work(ctx context.Context, frames <-chan Frame, idle chan<- struct{}) {
 	var (
 		last   Result
 		lastID uint64
-		have   bool // last is the result for lastID
+		have   bool // last is the final result for lastID
 		failed bool
 	)
 	for f := range frames {
 		r, err := last, error(nil)
 		if r.Inference = 0; !have || f.ID != lastID {
-			r, err = s.Classifier.Classify(f)
+			r, err = s.Classifier.Classify(ctx, f)
 		}
 		switch {
+		case err != nil && ctx.Err() != nil: // interrupted, not failed
 		case err != nil:
 			have = false
 			s.Metrics.Skipped(SkipError)
@@ -101,13 +103,16 @@ func (s *Sampler) work(frames <-chan Frame, idle chan<- struct{}) {
 				s.Log.Warn(fmt.Sprintf("WARNING: cannot classify the screen: %v", err))
 			}
 		default:
-			last, lastID, have, failed = r, f.ID, true, false
-			if r.Inference > 0 {
-				s.Metrics.Inferred(r.Inference)
-			} else {
+			last, lastID, have, failed = r, f.ID, !r.Provisional, false
+			switch {
+			case r.NoAnswer:
+				s.Metrics.Skipped(SkipError)
+			case r.Inference > 0:
+				s.Metrics.Inferred(r.Source, r.Inference)
+			default:
 				s.Metrics.Skipped(SkipUnchanged)
 			}
-			s.Metrics.Classified(r.Activity)
+			s.Metrics.Classified(r.Activity, r.Source)
 		}
 		idle <- struct{}{}
 	}

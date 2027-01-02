@@ -20,13 +20,15 @@ import (
 	"snoopy/internal/camera"
 	"snoopy/internal/camera/activity"
 	"snoopy/internal/camera/activity/modeldir"
+	"snoopy/internal/camera/activity/remote"
+	"snoopy/internal/envfile"
 )
 
 const modelUsage = `
 Commands for activity classification (each has -help):
   snoopy-camera fetch-model               download and install the model
   snoopy-camera import-model [flags]      install another model, from files
-  snoopy-camera activity-test PICTURE...  classify pictures with the installed model
+  snoopy-camera activity-test PICTURE...  classify pictures with the installed model, or the remote one
 `
 
 // modelCommands are the administrator's commands for the model of the
@@ -182,7 +184,7 @@ func (c *modelCommands) fetch(args []string) int {
 
 // next says how to use what was installed.
 func (c *modelCommands) next(dir string) {
-	c.say("\nTo use it, set this in /etc/snoopy/camera.conf and restart snoopy-camera.service:\n  %s=1", camera.EnvName("activity"))
+	c.say("\nTo use it, set this in /etc/snoopy/camera.conf and restart snoopy-camera.service:\n  %s=local", camera.EnvName("activity"))
 	if dir != activity.DefaultDir {
 		c.say("  %s=%s", camera.EnvName("activity-model"), dir)
 	}
@@ -309,15 +311,21 @@ func (c *modelCommands) importModel(args []string) int {
 func (c *modelCommands) test(args []string) int {
 	fs, dir, library := c.flags("activity-test [flags] PICTURE...",
 		"Classifies pictures (JPEG or PNG), such as screenshots, with the installed model, as the\n"+
-			"camera would. Nothing is stored or sent.", "model")
+			"camera would. Nothing is stored or sent, except with --remote: that SENDS THE PICTURES to\n"+
+			"the remote model in the camera's settings, once each, and costs what it charges.", "model")
 	var o activity.Overrides
 	fs.Var(camera.Share{P: &o.Threshold}, "threshold", "least probability, `0-1`, of an activity (default: what suits the model)")
 	fs.Var(camera.Share{P: &o.Margin}, "margin", "least distance, `0-1`, to the second most probable one (default: what suits the model)")
+	useRemote := fs.Bool("remote", false, "send the pictures to the remote model instead (run it with sudo, to read the key)")
+	config := fs.String("config", cameraConf, "with --remote: `file` with the camera's settings; those in the environment take precedence")
 	if rc, done := c.parse(fs, args); done {
 		return rc
 	}
 	if fs.NArg() == 0 {
 		return c.misuse("name one or more pictures")
+	}
+	if *useRemote {
+		return c.testRemote(*config, fs.Args())
 	}
 	cl, info, err := activity.Open(*library, *dir, o)
 	if err != nil {
@@ -327,7 +335,7 @@ func (c *modelCommands) test(args []string) int {
 	c.say("%s, threshold %v, margin %v", info.Model, info.Limits.Threshold, info.Limits.Margin)
 	rc := 0
 	for _, p := range fs.Args() {
-		r, err := classifyFile(cl, p)
+		r, err := classifyFile(context.Background(), cl, p)
 		if err != nil {
 			rc = c.failed(fmt.Errorf("%s: %w", p, err))
 			continue
@@ -350,7 +358,66 @@ func (c *modelCommands) test(args []string) int {
 	return rc
 }
 
-func classifyFile(cl activity.Classifier, path string) (activity.Result, error) {
+// cameraConf has the service's settings (EnvironmentFile= in its unit).
+const cameraConf = "/etc/snoopy/camera.conf"
+
+// testRemote asks the remote model as the camera would, without a local one
+// to hide what goes wrong.
+func (c *modelCommands) testRemote(config string, pictures []string) int {
+	settings, err := envfile.ParseFile(config)
+	if err != nil && (config != cameraConf || !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrPermission)) {
+		return c.failed(err)
+	}
+	unreadable := errors.Is(err, os.ErrPermission)
+	cfg, err := camera.RemoteFromEnv(func(k string) (string, bool) {
+		if v, ok := c.lookupEnv(k); ok && strings.TrimSpace(v) != "" {
+			return v, true
+		}
+		v, ok := settings[k]
+		return v, ok
+	})
+	if err != nil {
+		return c.misuse("%v", err)
+	}
+	if !cfg.HasCredential() {
+		if unreadable {
+			return c.failed(fmt.Errorf("the key is in %s, which only root can read (run it with sudo)", config))
+		}
+		return c.failed(fmt.Errorf("there is no key: set %s in %s", camera.EnvName("activity-remote-key"), config))
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	var x remote.Exchange
+	cl := remote.New(cfg, remote.Options{Begin: func(ctx context.Context) (context.Context, func(remote.Exchange)) {
+		return ctx, func(now remote.Exchange) { x = now }
+	}})
+	defer func() { _ = cl.Close() }()
+	c.say("%s at %s, pictures of at most %dx%d", cfg.Model, cfg.Host(), cfg.Width, cfg.Height)
+	rc := 0
+	for _, p := range pictures {
+		if ctx.Err() != nil {
+			return c.failed(errors.New("interrupted"))
+		}
+		x = remote.Exchange{}
+		r, err := classifyFile(ctx, cl, p)
+		if err != nil {
+			if e, ok := errors.AsType[*remote.Error](err); ok && e.Detail != "" {
+				err = fmt.Errorf("%w\n  %s", err, e.Detail)
+			}
+			rc = c.failed(fmt.Errorf("%s: %w", p, err))
+			continue
+		}
+		sure := ""
+		if cfg.Confidence != nil {
+			sure = fmt.Sprintf("confidence %.2f, ", r.Score)
+		}
+		c.say("%s: %s (%s%v, sent as %dx%d, %d input and %d output tokens)", p, r.Activity, sure,
+			r.Inference.Round(time.Millisecond), x.Picture.X, x.Picture.Y, x.InputTokens, x.OutputTokens)
+	}
+	return rc
+}
+
+func classifyFile(ctx context.Context, cl activity.Classifier, path string) (activity.Result, error) {
 	b, err := os.ReadFile(path) //nolint:gosec // named on the command line
 	if err != nil {
 		return activity.Result{}, err
@@ -363,5 +430,5 @@ func classifyFile(cl activity.Classifier, path string) (activity.Result, error) 
 	if err != nil {
 		return activity.Result{}, err
 	}
-	return cl.Classify(f)
+	return cl.Classify(ctx, f)
 }

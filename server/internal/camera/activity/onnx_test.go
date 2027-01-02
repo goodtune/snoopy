@@ -62,7 +62,7 @@ func TestONNX(t *testing.T) {
 			Gaming: {255, 0, 0, 255}, Terminal: {0, 255, 0, 255}, WebBrowsing: {0, 0, 255, 255},
 			Unknown: {128, 128, 128, 255},
 		} {
-			r, err := c.Classify(plain(rgb, 1))
+			r, err := c.Classify(t.Context(), plain(rgb, 1))
 			if err != nil || r.Activity != a || r.Inference <= 0 {
 				t.Errorf("%v: %+v, %v; want %s", rgb, r, err, a)
 			}
@@ -82,7 +82,7 @@ func TestONNXKeepsItsMemory(t *testing.T) {
 	frames := []Frame{plain(color.RGBA{200, 10, 10, 255}, 1), plain(color.RGBA{10, 200, 10, 255}, 2)}
 	run := func(n int) {
 		for i := range n {
-			if _, err := c.Classify(frames[i%2]); err != nil {
+			if _, err := c.Classify(t.Context(), frames[i%2]); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -170,7 +170,7 @@ func TestEvaluate(t *testing.T) {
 		files, _ := filepath.Glob(filepath.Join(root, string(want), "*"))
 		matrix[want] = map[Activity]int{}
 		for _, f := range files {
-			r, err := c.Classify(load(t, f))
+			r, err := c.Classify(t.Context(), load(t, f))
 			if err != nil {
 				t.Fatal(f, err)
 			}
@@ -224,7 +224,7 @@ func BenchmarkClassify(b *testing.B) {
 	b.ReportAllocs()
 	i := 0
 	for b.Loop() {
-		r, err := c.Classify(frames[i%2])
+		r, err := c.Classify(b.Context(), frames[i%2])
 		if err != nil {
 			b.Fatal(err)
 		}

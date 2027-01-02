@@ -45,7 +45,8 @@ duplicate README content here.
 | `server/hub.conf.example` | Commented `SNOOPY_HUB_*` settings; packaged to `/usr/share/doc/snoopy/` and at the tarball root; every flag must appear in it (tested) |
 | `server/cmd/snoopy-camera/` | Camera CLI (`realMain`, `-version`) and the administrator's commands `fetch-model`, `import-model` and `activity-test`; exit 0 on signal/-help/-version, 1 runtime error, 2 usage/config error |
 | `server/internal/camera/` | Camera config (`SNOOPY_CAMERA_*`, `ParseConfig`), `source` (frame socket, newest picture per uid), `director` (what is shown: screen, slate or dashboard; motion), `webAPI` (the picture for snoopy-hub: `/sse/image`, `/images/`), `advertise` (Avahi: `_snoopy._tcp` for the hub, `_rtsp._tcp` for VLC; what to announce is the pure `services`), `store` (saved video), `metrics`/`dashboard` (the idle picture), picture fitting and stamping, supervised H.264 encoder, RTSP server, `Run` |
-| `server/internal/camera/activity` | Activity classification: `Sampler`, preprocessing, the decision, `Prompts`, `model.json` (all without cgo), and `open_onnx.go` (build tag `onnx`, cgo) with its stub `open_stub.go`. Wired up in `camera/classify.go` |
+| `server/internal/camera/activity` | Activity classification: `Sampler`, preprocessing, the decision, `Prompts`, `model.json` (all without cgo), and `open_onnx.go` (build tag `onnx`, cgo) with its stub `open_stub.go`; `Fallback` (remote, then local, with a circuit breaker). Wired up in `camera/classify.go` |
+| `server/internal/camera/activity/remote` | The remote classifier: one Anthropic Messages request for each picture, through the official Go SDK (pure Go); its prompt; `remotetest`, a fake server for tests |
 | `server/internal/camera/activity/modeldir` | Makes a model directory: `Import` (from files), `Fetch` (downloads the pinned files of `TinyCLIP`, then the same), `Check`; with `onnxfile` (reads ONNX files and cuts an encoder out), `bpe` (CLIP's tokenizer) and `activitytest` (small models for tests). Commands in `cmd/snoopy-camera/model.go` |
 | `server/internal/camera/frames` | Frame socket protocol and `Sender`, the recorder's side of it |
 | `server/internal/camera/onvif` | ONVIF device, media and PullPoint event services, WS-UsernameToken and HTTP Digest sign-in, WS-Discovery |
@@ -90,6 +91,8 @@ Activity classification with ONNX Runtime (needs gcc; from `server/`):
 export SNOOPY_TEST_ACTIVITY_LIBRARY=$PWD/../build/onnxruntime/amd64/libonnxruntime.so
 go vet -tags onnx ./... && go test -race -tags onnx ./internal/camera/... ./cmd/snoopy-camera
 golangci-lint run --build-tags onnx ./internal/camera/... ./cmd/snoopy-camera
+# Sends the pictures in DIR/<activity>/ to the remote model at three sizes (about $0.03 for 100):
+SNOOPY_TEST_ACTIVITY_IMAGES=DIR SNOOPY_TEST_ACTIVITY_REMOTE_KEY=... go test -run EvaluateRemote -timeout 1h -v ./internal/camera/activity/remote
 # With the files of the supported model (model.onnx, tokenizer.json):
 SNOOPY_TEST_ACTIVITY_FILES=DIR go test -tags onnx -run SupportedModel -v ./internal/camera/activity/modeldir
 # With a model directory, and pictures sorted into one directory per activity:
@@ -265,8 +268,23 @@ CI mirrors these commands; keep them passing locally before pushing.
   - Never commit a model or a shared library. The supported model is TinyCLIP
     (MIT). Never ship, download or recommend one whose licence restricts its
     use; `import-model` is for whoever has the right to another one.
-  - Only `fetch-model` uses the network, and only for files whose SHA-256 is in
-    the code. The service and `import-model` never do (tested).
+  - Who classifies (`off`, `local`, `remote`) is the administrator's decision.
+    Never go to `remote`, recommend it in a log line or make it a default: it
+    sends pictures of the whole screen away.
+  - Only `fetch-model` downloads, and only files whose SHA-256 is in the code.
+    `import-model` never uses the network (tested), and the service only for
+    the remote classifier.
+  - The remote classifier works without cgo, through Anthropic's official SDK;
+    no HTTP by hand, and no environment variables of the SDK's. One attempt for
+    each sample, no retries within it, no redirects. Any failure means the local
+    model, whose answer is provisional: on a screen that stays the same,
+    `Fallback` asks again at a later sample.
+    Look things up in the API's documentation before changing the request: what
+    a model does not support is a 400, which looks like a fallback.
+  - Its key is only an environment variable, never in a flag, `-help`, a log, an
+    error or a span. What the server says in an error can repeat it, so that
+    only goes to whoever runs `activity-test --remote`.
+  - Test with `remotetest`; no test may need a key or the internet.
   - An administrator needs nothing but the packages: no Python, Go or gcc.
   - What `import-model` cannot be sure of is an error or a note, never a guess:
     a wrong tokenizer, padding or preprocessing only shows as bad results.

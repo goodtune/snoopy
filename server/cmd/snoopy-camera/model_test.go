@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"snoopy/internal/camera/activity"
 	"snoopy/internal/camera/activity/activitytest"
 	"snoopy/internal/camera/activity/modeldir"
+	"snoopy/internal/camera/activity/remote/remotetest"
 )
 
 // admin runs the commands with a model and an engine for tests. The model's
@@ -75,7 +78,7 @@ func (a *admin) expect(got string, want ...string) {
 func TestFetchModel(t *testing.T) {
 	a := newAdmin(t)
 	a.expect(a.run(1, "fetch-model", "--check"), "no such file")
-	a.expect(a.run(0, "fetch-model", "--offline", a.files), "MIT, Copyright (c) Nobody", "https://example.com/licence", "https://blocked.invalid/model.onnx", a.dir, "SNOOPY_CAMERA_ACTIVITY=1", "SNOOPY_CAMERA_ACTIVITY_MODEL="+a.dir)
+	a.expect(a.run(0, "fetch-model", "--offline", a.files), "MIT, Copyright (c) Nobody", "https://example.com/licence", "https://blocked.invalid/model.onnx", a.dir, "SNOOPY_CAMERA_ACTIVITY=local", "SNOOPY_CAMERA_ACTIVITY_MODEL="+a.dir)
 	a.expect(a.run(0, "fetch-model", "--check"), "small", "works with this version")
 	// It is there: nothing to do, unless asked to.
 	a.engine.Runs = 0
@@ -150,6 +153,46 @@ func TestActivityTestNeedsPicturesAndAModel(t *testing.T) {
 	a.run(2, "activity-test")
 	a.run(2, "activity-test", "--threshold", "x", "a.png")
 	a.run(1, "activity-test", "a.png")
+}
+
+func TestRemoteActivityTest(t *testing.T) {
+	a := newAdmin(t)
+	s := remotetest.New(t, remotetest.Activity("gaming"))
+	dir := t.TempDir()
+	picture, conf := filepath.Join(dir, "a.png"), filepath.Join(dir, "camera.conf")
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, 1000, 1000))); err != nil {
+		t.Fatal(err)
+	}
+	settings := "SNOOPY_CAMERA_ACTIVITY_REMOTE_URL=" + s.URL + "\nSNOOPY_CAMERA_ACTIVITY_REMOTE_SIZE=640x360\nSNOOPY_CAMERA_ACTIVITY_REMOTE_KEY=\"" + remotetest.Key + "\"\n"
+	for name, content := range map[string]string{picture: b.String(), conf: settings} {
+		if err := os.WriteFile(name, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	test := func(want int, args ...string) string {
+		t.Helper()
+		out := a.run(want, append([]string{"activity-test", "--remote", "--config", conf}, args...)...)
+		if strings.Contains(out, remotetest.Key) || strings.Contains(out, "other-key") {
+			t.Errorf("the key is shown: %s", out)
+		}
+		return out
+	}
+	a.expect(test(0, picture), "claude-haiku-5-5 at 127.0.0.1:", "a.png: gaming (", "sent as 360x360, 1500 input and 12 output tokens")
+	a.expect(test(1, filepath.Join(dir, "none.png"), picture), "no such file", "a.png: gaming")
+	s.Set(remotetest.Status(400, "no thinking here"))
+	a.expect(test(1, picture), "HTTP status 400", "no thinking here")
+	// The environment comes first.
+	a.env["SNOOPY_CAMERA_ACTIVITY_REMOTE_KEY"] = "other-key"
+	a.expect(test(1, picture), "HTTP status 401", "check the key")
+	a.env["SNOOPY_CAMERA_ACTIVITY_REMOTE_SIZE"] = "1x1"
+	test(2, picture)
+	a.env = map[string]string{}
+	if err := os.WriteFile(conf, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.expect(test(1, picture), "there is no key")
+	a.run(1, "activity-test", "--remote", "--config", filepath.Join(dir, "none"), picture)
 }
 
 func TestCommandsAreFound(t *testing.T) {
