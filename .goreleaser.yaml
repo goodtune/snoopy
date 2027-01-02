@@ -312,9 +312,13 @@ checksum:
   name_template: 'checksums.txt'
   algorithm: sha256
 
-# Snapshot configuration for non-tagged builds
+# Snapshot configuration for non-tagged builds. nfpm turns the "-" into "~",
+# which sorts before the release: 0.7.0 < 0.7.1~next... < 0.7.1. So a snapshot is
+# an upgrade from the last release, and the next release is one from it. The
+# commit's time puts snapshots in order; the "g" keeps a commit of digits only
+# from being read as a number, which may not start with 0.
 snapshot:
-  version_template: "{{ .Version }}-next"
+  version_template: "{{ incpatch .Version }}-next.{{ .CommitTimestamp }}.g{{ .ShortCommit }}"
 
 # Changelog: disabled. Releases are created with
 #   gh release create vX.Y.Z --generate-notes
