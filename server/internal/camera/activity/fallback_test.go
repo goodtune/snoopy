@@ -5,6 +5,7 @@ import (
 	"errors"
 	"image/color"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -201,7 +202,7 @@ func TestFallbackIsOnlyForNow(t *testing.T) {
 			s := Sampler{
 				Classifier: NewFallback(remote, l, &fellBack{}, discard),
 				Latest:     func() *Frame { return &f },
-				Metrics:    &m, Log: discard,
+				Metrics:    &m, Log: discard, Keep: m.keep,
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			stopped := make(chan struct{})
@@ -254,6 +255,9 @@ func TestFallbackIsOnlyForNow(t *testing.T) {
 			defer m.mu.Unlock()
 			if m.total != 724 { // one for each sample
 				t.Errorf("724 samples add up to %v", m.total)
+			}
+			if want := []Source{Local, Remote}; !slices.Equal(m.kept, want) { // each answer once, not each activity
+				t.Errorf("kept the picture for %v, want %v", m.kept, want)
 			}
 		})
 	})

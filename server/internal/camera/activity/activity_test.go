@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -453,6 +454,7 @@ type recorded struct {
 	mu    sync.Mutex
 	seen  map[string]int
 	total float64 // of the shares
+	kept  []Source
 }
 
 func (m *recorded) add(s string) {
@@ -472,6 +474,11 @@ func (m *recorded) Classified(a Activity, s Source, share float64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.total += share
+}
+func (m *recorded) keep(_ Frame, s Source) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.kept = append(m.kept, s)
 }
 func (m *recorded) Inferred(_ Source, d time.Duration) { m.add("inferred " + d.String()) }
 func (m *recorded) Skipped(s Skip)                     { m.add("skipped " + string(s)) }
@@ -496,8 +503,10 @@ func TestSampler(t *testing.T) {
 			none   bool
 			logged strings.Builder
 			m      recorded
+			kept   []uint64
 		)
 		s := Sampler{
+			Keep: func(f Frame, _ Source) { kept = append(kept, f.ID) },
 			Classifier: fakeClassifier{func(f Frame) (Result, error) {
 				mu.Lock()
 				calls++
@@ -572,6 +581,10 @@ func TestSampler(t *testing.T) {
 		<-stopped
 		if d := time.Since(start); d <= 0 || d > 7*time.Second {
 			t.Errorf("stopped after %v", d)
+		}
+		// Each picture once, and only if a model has answered.
+		if !slices.Equal(kept, []uint64{1, 2, 3, 5, 4}) {
+			t.Errorf("kept %v", kept)
 		}
 	})
 }

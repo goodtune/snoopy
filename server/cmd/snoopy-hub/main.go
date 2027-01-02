@@ -74,7 +74,7 @@ func realMain(args []string, lookupEnv func(string) (string, bool), stdout, stde
 	defer signal.Stop(hup)
 
 	tel.Log.Info(fmt.Sprintf("snoopy-hub %s starting", buildVersion()))
-	if err := hub.Run(ctx, cfg, hub.Options{Telemetry: tel, Hup: hup}); err != nil {
+	if err := hub.Run(ctx, cfg, hub.Options{Version: buildVersion(), Telemetry: tel, Hup: hup}); err != nil {
 		tel.Log.Error(fmt.Sprintf("snoopy-hub: %v", err), telemetry.AlsoLocal)
 		return 1
 	}

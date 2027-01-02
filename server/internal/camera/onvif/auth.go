@@ -76,12 +76,18 @@ func (d *Device) nonceOK(n string) bool {
 	return equal(n, d.nonce(t)) && age >= -time.Second && age < clockSkew
 }
 
-func (d *Device) challenge(w http.ResponseWriter) {
+func (d *Device) challenge(w http.ResponseWriter) { d.challengeFor(w, realm) }
+
+func (d *Device) challengeFor(w http.ResponseWriter, realm string) {
 	w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Digest realm="%s", qop="auth", nonce="%s", algorithm=MD5`, realm, d.nonce(d.now())))
 }
 
 // digestOK checks HTTP Digest (RFC 7616, MD5 with qop=auth).
 func (d *Device) digestOK(r *http.Request) (ok, present bool) {
+	return d.digestAs(r, realm, d.User, d.Password)
+}
+
+func (d *Device) digestAs(r *http.Request, realm, user, password string) (ok, present bool) {
 	scheme, rest, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !strings.EqualFold(scheme, "Digest") {
 		return false, r.Header.Get("Authorization") != ""
@@ -90,8 +96,8 @@ func (d *Device) digestOK(r *http.Request) (ok, present bool) {
 	if p["uri"] != r.RequestURI || p["realm"] != realm || p["qop"] != "auth" || !d.nonceOK(p["nonce"]) {
 		return false, true
 	}
-	want := digest.Response(d.User, realm, d.Password, r.Method, p["uri"], p["nonce"], p["nc"], p["cnonce"])
-	return equal(p["username"], d.User) && equal(p["response"], want), true
+	want := digest.Response(user, realm, password, r.Method, p["uri"], p["nonce"], p["nc"], p["cnonce"])
+	return equal(p["username"], user) && equal(p["response"], want), true
 }
 
 // staleNonce reports whether a sign-in was refused only because it answers
@@ -99,4 +105,47 @@ func (d *Device) digestOK(r *http.Request) (ok, present bool) {
 func (d *Device) staleNonce(r *http.Request) bool {
 	_, rest, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	return !d.nonceOK(digest.Params(rest)["nonce"])
+}
+
+// Token is another way to sign in than the camera's user name and password,
+// for what those do not give access to.
+type Token struct {
+	Service string // for the log, and for OnAuthFailed
+	Secret  string
+	// User is the user name for HTTP Digest, with Secret as the password, which
+	// keeps it off the network. Digest does not protect the body of a
+	// request: leave it empty where that says what is asked for. Then only
+	// "Authorization: Bearer" will do.
+	User string
+}
+
+// SignedInWith checks for t and otherwise asks for it.
+func (d *Device) SignedInWith(w http.ResponseWriter, r *http.Request, t Token) bool {
+	scheme, secret, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	stale := false
+	switch {
+	case t.Secret == "":
+	case strings.EqualFold(scheme, "Bearer"):
+		// Hashed, so that not even the length shows in the time it takes.
+		got, want := sha256.Sum256([]byte(strings.TrimSpace(secret))), sha256.Sum256([]byte(t.Secret))
+		if subtle.ConstantTimeCompare(got[:], want[:]) == 1 {
+			return true
+		}
+	case strings.EqualFold(scheme, "Digest") && t.User != "":
+		if ok, _ := d.digestAs(r, realm+" "+t.Service, t.User, t.Secret); ok {
+			return true
+		}
+		stale = d.staleNonce(r)
+	}
+	if scheme != "" && !stale {
+		d.authFailed(t.Service)
+		d.logOnce("auth "+t.Service, "refused a sign-in from %s to the %s", remoteIP(r), t.Service)
+	}
+	if t.User != "" {
+		d.challengeFor(w, realm+" "+t.Service)
+	}
+	w.Header().Add("WWW-Authenticate", fmt.Sprintf(`Bearer realm="%s %s"`, realm, t.Service))
+	w.Header().Set("Cache-Control", "no-store")
+	http.Error(w, "unauthorized", http.StatusUnauthorized)
+	return false
 }

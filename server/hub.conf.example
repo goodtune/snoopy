@@ -63,6 +63,17 @@
 # file mode 0600.
 #SNOOPY_HUB_CAMERA_LOGINS=desk=viewer:change-me,laptop=viewer:change-me-too
 
+# What the desktops have SAVED, for AI assistants: an MCP server at /mcp. WHOEVER
+# HAS THE FIRST TOKEN CAN SEE ALL THAT WAS ON EVERY ONE OF THESE SCREENS, for as
+# long as it is kept (30 days). Off until both are set; see "The past of all
+# screens" in hub.md.
+# The token for clients of the hub, of at least 24 characters. The user name and
+# password above do not open it. Make one with: openssl rand -hex 32
+#SNOOPY_HUB_MCP_TOKEN=
+# The tokens of the desktops, SNOOPY_CAMERA_ARCHIVE_TOKEN in their camera.conf:
+# comma-separated name=token, with names as in SNOOPY_HUB_CAMERA_LOGINS.
+#SNOOPY_HUB_CAMERA_ARCHIVE_TOKENS=
+
 # How often each desktop is health-checked.
 #SNOOPY_HUB_PROBE_INTERVAL=15s
 

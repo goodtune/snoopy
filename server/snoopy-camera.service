@@ -31,8 +31,8 @@ DynamicUser=yes
 # of the user on the screen.
 RuntimeDirectory=snoopy-camera
 RuntimeDirectoryMode=0755
-# /var/lib/snoopy-camera holds the saved video (video/) and who used the
-# computer last. Only root and the service can look inside.
+# /var/lib/snoopy-camera holds the saved video (video/), the pictures of the
+# screen that were classified (frames/) and who used the computer last. Only root and the service can look inside.
 StateDirectory=snoopy-camera
 StateDirectoryMode=0700
 UMask=0077

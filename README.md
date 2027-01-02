@@ -47,6 +47,10 @@ capturing long-running screen activity without manual effort.
 - With `SNOOPY_CAMERA_ACTIVITY=remote`, and only then, `snoopy-camera` sends
   pictures of the whole screen to the model that you configure
   ([privacy](docs/camera.md#use-a-remote-model)).
+- `snoopy-camera` keeps 30 days of video, and of single frames if it classifies
+  them. They can be fetched over the network, by time, only if you set a separate
+  token for that, which can then look back at all of it
+  ([the archive](docs/camera.md#the-archive)).
 - `snoopy-hub` shows the screens of many desktops to whoever can open it: give
   it a password too ([security](docs/hub.md#security-and-privacy)).
 
@@ -149,7 +153,24 @@ systemctl --user enable --now snoopy.service
 snoopy -version
 ```
 
-### Upgrading to the release after 0.8.0
+### Upgrading to the release after 0.9.0
+
+Nothing has to change in a configuration that works with 0.9.0. New are:
+
+- **If activity classification is on, the camera now also saves each picture that
+  it classifies**, as a JPEG in `/var/lib/snoopy-camera/frames`, for 30 days like
+  the video ([saved frames](docs/camera.md#saved-frames)). What it was classified as is
+  not saved. To keep none, set `SNOOPY_CAMERA_FRAMES=0` in `camera.conf` before
+  you upgrade.
+- Saved video has the time of day inside the file, to fractions of a second
+  ([details](docs/camera.md#the-time-of-day-in-a-video)). Files from before have only the
+  one in their name.
+- [The archive](docs/camera.md#the-archive): video and frames by date and time, over
+  HTTP and for AI assistants over MCP, on the camera and for all cameras on
+  [the hub](docs/hub.md#the-past-of-all-screens-mcp). It is off until you set its
+  tokens.
+
+### Upgrading to 0.9.0
 
 Nothing has to change in the configuration. What is new concerns only the
 camera's optional
@@ -391,6 +412,11 @@ model through the Anthropic Messages API or your own gateway. **The remote one
 gets pictures of the whole screen**, so nothing but your setting turns it on: see
 [activity classification](docs/camera.md#activity-classification).
 
+A program or an AI assistant can ask for what was saved by date and time, such as
+the video from 16:00 to 16:10 or the picture at 16:05, over HTTP or the Model Context
+Protocol. That is off until you set a token for it, because it opens the last 30
+days of the screen: see [the archive](docs/camera.md#the-archive).
+
 See [docs/camera.md](docs/camera.md) for adopting it in a video recorder, the
 settings, firewall, security notes and troubleshooting.
 
@@ -448,6 +474,9 @@ desktops' own sign-ins in `SNOOPY_HUB_CAMERA_LOGINS`.
 sudo install -m 0600 /usr/share/doc/snoopy/hub.conf.example /etc/snoopy/hub.conf
 sudo systemctl enable --now snoopy-hub.service   # then open https://<host>/
 ```
+
+It can also be one MCP server for what all the cameras have saved
+([the past of all screens](docs/hub.md#the-past-of-all-screens-mcp)).
 
 See [docs/hub.md](docs/hub.md) for configuration, TLS options, firewall
 ports, security notes and the hub's API.

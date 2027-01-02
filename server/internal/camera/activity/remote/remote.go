@@ -99,6 +99,9 @@ type Options struct {
 	// Begin, if not nil, is called before each request. It may return
 	// another context, and a function to call once the request is over.
 	Begin func(context.Context) (context.Context, func(Exchange))
+	// Sent, if not nil, is given each picture that the model has answered, as
+	// it was sent: a JPEG.
+	Sent func(picture []byte)
 	// Explain, if not nil, is called with what the model said and what became
 	// of it. It is for whoever tries the model by hand: the service must not
 	// set it, because it tells what is on the screen.
@@ -121,6 +124,7 @@ func (e *Error) Error() string { return e.reason }
 type Classifier struct {
 	cfg      Config
 	begin    func(context.Context) (context.Context, func(Exchange))
+	sent     func([]byte)
 	explain  func(string)
 	messages anthropic.MessageService
 	http     *http.Client
@@ -129,7 +133,7 @@ type Classifier struct {
 
 // New returns a classifier. It connects to nothing yet.
 func New(cfg Config, o Options) *Classifier {
-	c := &Classifier{cfg: cfg, begin: o.Begin, explain: o.Explain, schema: schema(cfg.Confidence != nil)}
+	c := &Classifier{cfg: cfg, begin: o.Begin, sent: o.Sent, explain: o.Explain, schema: schema(cfg.Confidence != nil)}
 	if c.begin == nil {
 		c.begin = func(ctx context.Context) (context.Context, func(Exchange)) { return ctx, func(Exchange) {} }
 	}
@@ -177,6 +181,9 @@ func (c *Classifier) Classify(ctx context.Context, f activity.Frame) (activity.R
 	end(x)
 	if err != nil {
 		return activity.Result{}, err
+	}
+	if c.sent != nil {
+		c.sent(picture)
 	}
 	r.Source, r.Inference = activity.Remote, max(time.Since(start), 1)
 	return r, nil

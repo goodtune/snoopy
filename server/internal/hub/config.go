@@ -12,10 +12,12 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"snoopy/internal/archive"
 	"snoopy/internal/hub/registry"
 )
 
@@ -41,6 +43,8 @@ type Config struct {
 	Password      string
 	Static        []registry.StaticEntry
 	CameraLogins  []CameraLogin
+	MCPToken      string // "" for no MCP server
+	ArchiveTokens []ArchiveToken
 	ProbeInterval time.Duration
 	StateDir      string
 	ShowVersion   bool
@@ -186,6 +190,12 @@ func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Wr
 	if c.CameraLogins, err = parseCameraLogins(*logins); err != nil {
 		return c, fmt.Errorf("invalid -camera-logins: %w", err)
 	}
+	// Only in the environment: a command line is visible to everybody on the
+	// computer, and these open the past of every screen.
+	c.MCPToken = env.string("mcp-token", "")
+	if c.ArchiveTokens, err = parseArchiveTokens(env.string("camera-archive-tokens", "")); err != nil {
+		return c, fmt.Errorf("invalid %s: %w", EnvName("camera-archive-tokens"), err)
+	}
 	c.ACMEDomains = splitList(acmeDomains)
 	if c.ACMEDirectory != "" && len(c.ACMEDomains) == 0 {
 		if h, err := hostname(); err == nil && strings.Contains(strings.Trim(h, "."), ".") {
@@ -258,6 +268,17 @@ func (c Config) validate() error {
 	}
 	if strings.Contains(c.User, ":") {
 		errs = append(errs, "-user must not contain \":\"")
+	}
+	if c.MCPToken != "" {
+		if err := archive.CheckToken(c.MCPToken); err != nil {
+			errs = append(errs, EnvName("mcp-token")+" "+err.Error())
+		}
+		if c.MCPToken == c.Password || slices.ContainsFunc(c.ArchiveTokens, func(t ArchiveToken) bool { return t.Token == c.MCPToken }) {
+			errs = append(errs, EnvName("mcp-token")+" must not be the hub's password or a camera's token")
+		}
+	}
+	if (c.MCPToken == "") != (len(c.ArchiveTokens) == 0) {
+		errs = append(errs, EnvName("mcp-token")+" and "+EnvName("camera-archive-tokens")+" must be set together")
 	}
 	if c.ProbeInterval < time.Second {
 		errs = append(errs, "-probe-interval must be at least 1s")

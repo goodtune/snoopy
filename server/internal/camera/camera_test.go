@@ -206,7 +206,7 @@ func (f *fakeSessions) ActiveSession(string) (*logind.Session, error) {
 
 func testConfig(t *testing.T) Config {
 	t.Helper()
-	c, err := ParseConfig(envOf(signIn), []string{"-name", "Desk", "-size", "640x360"}, io.Discard)
+	c, err := ParseConfig(envOf(signIn), []string{"-name", "Desk", "-size", "640x360", "-frames-dir", filepath.Join(t.TempDir(), "frames")}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

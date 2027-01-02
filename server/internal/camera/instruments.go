@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -13,8 +14,10 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
+	"snoopy/internal/archive"
 	"snoopy/internal/camera/activity"
 	"snoopy/internal/camera/activity/remote"
+	"snoopy/internal/camera/stills"
 	"snoopy/internal/telemetry"
 )
 
@@ -43,6 +46,13 @@ type instruments struct {
 	videoBytes      metric.Int64Counter
 	framesDropped   metric.Int64Counter
 
+	stillsSaved   metric.Int64Counter
+	stillBytes    metric.Int64Counter
+	stillsDropped metric.Int64Counter
+	stillsDeleted metric.Int64Counter
+
+	archiveRequests metric.Int64Counter
+
 	activities        metric.Float64Counter
 	activitySkipped   metric.Int64Counter
 	inferenceDuration metric.Float64Histogram
@@ -70,6 +80,11 @@ func newInstruments(t *telemetry.Telemetry) *instruments {
 	in.encoderRestarts = counter("snoopy.camera.encoder.restarts", "{restart}", "Times that the video encoder ended and was started again")
 	in.videoBytes = counter("snoopy.camera.video.bytes", "By", "Video written to the disk")
 	in.framesDropped = counter("snoopy.camera.video.frames.dropped", "{frame}", "Frames not saved because the disk was too slow")
+	in.stillsSaved = counter("snoopy.camera.archive.frames.saved", "{frame}", "Classified pictures of the screen written to the disk")
+	in.stillBytes = counter("snoopy.camera.archive.frames.bytes", "By", "Classified pictures of the screen written to the disk, in bytes")
+	in.stillsDropped = counter("snoopy.camera.archive.frames.dropped", "{frame}", "Classified pictures of the screen that were not saved, by reason")
+	in.stillsDeleted = counter("snoopy.camera.archive.frames.deleted", "{frame}", "Saved pictures of the screen that were deleted, by reason")
+	in.archiveRequests = counter("snoopy.camera.archive.requests", "{request}", "Questions to the archive of saved video and frames, by operation, by how they came and by result")
 	in.activities, _ = t.Meter.Float64Counter("snoopy.camera.activity.classifications", metric.WithUnit("{classification}"),
 		metric.WithDescription("Completed classifications of the screen, by activity and by where the model runs; 0.5 for each of two activities that share the screen"))
 	in.activitySkipped = counter("snoopy.camera.activity.skipped", "{sample}", "Samples of the screen for which the model did not run, by reason")
@@ -80,6 +95,26 @@ func newInstruments(t *telemetry.Telemetry) *instruments {
 	in.remoteTokens = counter("snoopy.camera.activity.remote.tokens", "{token}", "Tokens that the remote model charged for, by type")
 	in.fallbacks = counter("snoopy.camera.activity.fallbacks", "{classification}", "Times that the local model was used because the remote one failed")
 	return in
+}
+
+// stillSaved, stillDropped and stillDeleted are told about the pictures that
+// were classified (stills.Options).
+func (in *instruments) stillSaved(n int) {
+	in.stillsSaved.Add(context.Background(), 1)
+	in.stillBytes.Add(context.Background(), int64(n))
+}
+
+func (in *instruments) stillDropped(why stills.Reason) {
+	in.stillsDropped.Add(context.Background(), 1, metric.WithAttributes(attribute.String("reason", string(why))))
+}
+
+func (in *instruments) stillDeleted(why stills.Reason) {
+	in.stillsDeleted.Add(context.Background(), 1, metric.WithAttributes(attribute.String("reason", string(why))))
+}
+
+func (in *instruments) archiveRequest(ctx context.Context, operation, via, result string) {
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String("snoopy.archive.operation", operation), attribute.String("snoopy.archive.result", result))
+	in.archiveRequests.Add(ctx, 1, metric.WithAttributes(attribute.String("operation", operation), attribute.String("via", via), attribute.String("result", result)))
 }
 
 // Classified, Inferred and Skipped implement activity.Metrics.
@@ -197,6 +232,8 @@ func route(path string) string {
 		return "/onvif/subscription/{id}"
 	case strings.HasPrefix(path, "/images/"):
 		return "/images/{file}"
+	case slices.Contains(archive.Routes, path), path == archive.DownloadPath, path == archive.MCPPath:
+		return path
 	}
 	return ""
 }

@@ -27,6 +27,8 @@ import (
 
 // Options are the inputs of Run besides the configuration.
 type Options struct {
+	// Version is the program's, for clients of its MCP server.
+	Version string
 	// Telemetry is required; telemetry.Nop only logs.
 	Telemetry *telemetry.Telemetry
 	// Browser discovers services; nil means Avahi on the system bus.
@@ -82,7 +84,8 @@ func Run(ctx context.Context, c Config, o Options) error {
 		wg.Add(1)
 		go func() { defer wg.Done(); f() }()
 	}
-	goRun(func() { logChanges(ctx, reg, log) })
+	follow := logChanges(reg, log) // before anything can change
+	goRun(func() { follow(ctx) })
 	goRun(func() { prober.Run(ctx) })
 	goRun(func() { frames.Follow(ctx, reg) })
 	goRun(func() {
@@ -104,9 +107,14 @@ func Run(ctx context.Context, c Config, o Options) error {
 	goRun(func() { discovery.Supervise(ctx, browser, reg.Apply, log, time.Second, time.Minute) })
 
 	// Web listeners.
+	var archives http.Handler
+	if c.MCPToken != "" {
+		archives = newArchives(c, o.Version, reg, tel, in)
+		log.Info("The archives of the cameras are served as an MCP server at /mcp to whoever has its token")
+	}
 	appHandler := web.New(web.Options{
 		Registry: reg, Frames: frames, User: c.User, Password: c.Password,
-		Telemetry: tel, Viewers: &viewers,
+		Telemetry: tel, Viewers: &viewers, Archives: archives,
 		HSTS: !c.PlainHTTP && (c.TLSCert != "" || c.ACMEDirectory != ""),
 	})
 	var appSrv, redirSrv *http.Server
@@ -284,11 +292,17 @@ func RedirectHandler(httpsPort int) http.Handler {
 	})
 }
 
-// logChanges logs services appearing, disappearing and changing state.
-func logChanges(ctx context.Context, reg *registry.Registry, log *slog.Logger) {
-	for ctx.Err() == nil {
-		ch, cancel := reg.Subscribe(1024)
-		logFrom(ctx, ch, log)
+// logChanges returns a function that logs services appearing, disappearing and
+// changing state until its context is done: every change from now on, also
+// those from before it is called.
+func logChanges(reg *registry.Registry, log *slog.Logger) func(context.Context) {
+	ch, cancel := reg.Subscribe(1024)
+	return func(ctx context.Context) {
+		for ctx.Err() == nil {
+			logFrom(ctx, ch, log)
+			cancel()
+			ch, cancel = reg.Subscribe(1024)
+		}
 		cancel()
 	}
 }

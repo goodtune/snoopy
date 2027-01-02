@@ -203,11 +203,16 @@ decoded, and the last five are absent.
 | `snoopy.camera.state` | gauge | `state`: `live`, `locked`, `no_session`, `waiting`, `no_picture`, `unknown` | 1 for what the camera shows, 0 for the others |
 | `snoopy.camera.rtsp.readers` | gauge, `{reader}` | | RTSP clients that are watching |
 | `snoopy.camera.onvif.requests` | counter, `{request}` | `service`: `device`, `media`, `events`, `other`; `result`: `ok`, `fault`, `unauthorized` | ONVIF requests. Clients often try without a sign-in first, which is `unauthorized` too |
-| `snoopy.camera.auth.failures` | counter, `{attempt}` | `service`: `onvif`, `rtsp`, `http` | Sign-ins that were wrong |
+| `snoopy.camera.auth.failures` | counter, `{attempt}` | `service`: `onvif`, `rtsp`, `http`, `archive` | Sign-ins that were wrong |
 | `snoopy.camera.motion.events` | counter, `{event}` | | Times that motion started |
 | `snoopy.camera.encoder.restarts` | counter, `{restart}` | | Times that ffmpeg ended and was started again |
 | `snoopy.camera.video.bytes` | counter, By | | Video written to the disk |
 | `snoopy.camera.video.frames.dropped` | counter, `{frame}` | | Frames not saved because the disk was too slow |
+| `snoopy.camera.archive.frames.saved` | counter, `{frame}` | | [Pictures of the screen](camera.md#saved-frames) that were classified and written to the disk |
+| `snoopy.camera.archive.frames.bytes` | counter, By | | Their size |
+| `snoopy.camera.archive.frames.dropped` | counter, `{frame}` | `reason`: `slow` (the disk does not keep up), `full` (the disk is nearly full and there is nothing older to delete), `error` | Classified pictures that were not saved |
+| `snoopy.camera.archive.frames.deleted` | counter, `{frame}` | `reason`: `age`, `space` (the disk is nearly full) | Saved pictures that were deleted |
+| `snoopy.camera.archive.requests` | counter, `{request}` | `operation`: `segments`, `frames`, `frame`, `classify`, `clip_info`, `video`; `via`: `http`, `mcp`, `link` (the address of a video that an MCP tool gave out); `result`: `ok`, `not_found`, `invalid`, `refused` (a limit, or turned off), `error` | Questions to the [archive](camera.md#the-archive) from someone who had its token. Who asked and for which time is in the log |
 | `snoopy.camera.activity.classifications` | counter, `{classification}` | `activity`: `gaming`, `terminal`, `web_browsing`, `software_development`, `office_productivity`, `video_playback`, `messaging`, `desktop`, `unknown`; `source`: `local`, `remote` (where the model runs) | Completed [classifications](camera.md#activity-classification) of the screen, one every five seconds while it is live; in Prometheus `snoopy_camera_activity_classifications_total`. Every such sample counts, also one that repeats the last answer because the screen did not change. A picture adds 1 in total: 1 for its activity, or 0.5 for each of two that [share the screen](camera.md#activity-classification) (only from `remote`), so the value can be a fraction. The number of samples can be higher than `snoopy.camera.activity.remote.requests` with `result` = `ok` |
 | `snoopy.camera.activity.inference.duration` | histogram, s | `source`: `local`, `remote` | How long the model took for each answer; for a remote one, the whole request |
 | `snoopy.camera.activity.skipped` | counter, `{sample}` | `reason`: `not_live` (locked, or no picture), `unchanged` (counted again), `busy` (the last one is not finished), `error` (also without a local model while the remote one fails) | Times that there was no new answer |
@@ -235,6 +240,7 @@ model cost in the last day, in US dollars at the prices of Claude Haiku 5.5:
 | `snoopy.hub.viewers` | gauge, `{stream}` | | Event streams that browsers have open (one per open page) |
 | `snoopy.hub.upstream.reconnects` | counter, `{attempt}` | | Times a desktop's stream was requested again |
 | `snoopy.hub.probe.failures` | counter, `{probe}` | | Health checks that failed |
+| `snoopy.hub.archive.requests` | counter, `{request}` | `operation` and `result` as in `snoopy.camera.archive.requests`, and the result `offline`; `via`: `mcp`, `link` | Questions to the desktops' [archives](hub.md#the-past-of-all-screens-mcp), one for each desktop that is asked |
 | `http.server.request.duration` | histogram, s | as above | Requests from browsers, without event streams and `/healthz` |
 | `http.client.request.duration` | histogram, s | `http.request.method`, `http.response.status_code`, `error.type`, ... | Requests to desktops |
 
@@ -271,7 +277,7 @@ only in the journal. See also [Where the logs are](#where-the-logs-are).
 | --- | --- | --- |
 | `snoopy.recorder.start` | recorder | One request to start a recording, until GNOME Shell answers. Attributes `snoopy.start.reason` (`first`, `segment`, `retry`, `fallback`, `unlocked`, `resumed`, `stalled`, `screencast_error`) and `snoopy.start.result`; events `timeout` (no answer for two minutes), `adopted` (answered after that), `retry` (with `snoopy.retry.delay`, in seconds), `canceled` |
 | `snoopy.recorder.rotation` | recorder | The switch to the next recording, with its starts as children; event `fallback` if the old one had to be stopped first |
-| `GET /...`, `POST /...` | hub, camera | One HTTP request, named by its route. ONVIF requests have `snoopy.onvif.service`, `snoopy.onvif.action` and `snoopy.onvif.result`; requests for a desktop have `snoopy.hub.desktop` |
+| `GET /...`, `POST /...` | hub, camera | One HTTP request, named by its route. ONVIF requests have `snoopy.onvif.service`, `snoopy.onvif.action` and `snoopy.onvif.result`; those to the archive `snoopy.archive.operation` and `snoopy.archive.result`; requests for a desktop have `snoopy.hub.desktop` |
 | `GET` | hub | A request to a desktop, made for a browser's |
 | `snoopy.hub.upstream.connect` | hub | Opening a desktop's event stream |
 | `snoopy.attest.evaluate` | attestor | One run of all checks: `snoopy.attest.state`, `snoopy.attest.reasons` |

@@ -76,6 +76,181 @@ from up to a minute at either end. It keeps a recording if the camera was not
 running, the disk was full or the picture did not arrive, and never touches
 recordings from before it started.
 
+#### The time of day in a video
+
+The name of a file is the computer's local time, so an hour that happens twice
+when the clocks go back is ambiguous there. What is in the file is not:
+
+- The header (`mvhd`, `tkhd` and `mdhd`) has the time of the first picture in
+  UTC, to the second. Players and `ffprobe` show it as `creation_time`.
+- In front of every fragment, which is about two seconds of video that starts
+  with a keyframe, a `prft` box (ISO/IEC 14496-12, *producer reference time*)
+  says when its first picture left the encoder, in UTC to the microsecond.
+  A picture's time of day is that of its fragment plus the media time
+  between them. Counting from the header is right only as long as the computer did
+  not sleep and its clock was not set.
+
+The screen in the picture is up to a second or two older than that, and on a
+still screen up to half a minute. Files from version 0.9.0 and before have neither:
+there, count from the time in the name. If two files of a person start in the
+same second, the second one is called `..._alex~2.mp4`.
+
+### Saved frames
+
+If [activity classification](#activity-classification) is on, the camera also
+saves each picture of the screen that it classifies, as a JPEG, so that you can
+look at it, or have it classified again, later. **What it was classified as is not
+saved**, neither in the file nor anywhere else; the [metrics](telemetry.md#camera)
+only count.
+
+```text
+/var/lib/snoopy-camera/frames/2027-03-05/16-02-11.250Z_alex.jpg
+```
+
+- Directory and name are the time in **UTC** (that is the `Z`), unlike those of
+  the videos, so that they sort by time all year.
+- A screen that has not changed since the last one is not saved again, and
+  nothing is while the screen is locked or nobody is logged in. If a remote model
+  failed and later answers for a screen that is still the same, it is saved twice.
+- The picture is the one that was sent to the remote model. The local model only
+  looks at a small square, so there it is the whole screen in the same size: at
+  most 1280x720 (`SNOOPY_CAMERA_ACTIVITY_REMOTE_SIZE`).
+- The EXIF data has `DateTimeOriginal`, `OffsetTimeOriginal` (always `+00:00`) and
+  `SubSecTimeOriginal`, `Software` (the camera's version), `HostComputer`,
+  `ImageDescription` and, in `UserComment`, the user and the computer. The time is
+  when the recorder sent the picture. What is sent to a remote model has no EXIF data.
+- A 1280x720 picture takes about 50 to 200 kB. At the worst, a screen that
+  changes all day at one picture every five seconds, that is 1 to 3 GB a day;
+  usually it is far less. They are deleted after 30 days
+  (`SNOOPY_CAMERA_FRAMES_DAYS`). When the disk has less free than
+  `SNOOPY_CAMERA_VIDEO_FREE_GB`, the frames from before the oldest video go
+  first, then video and frames together, oldest first.
+- Only root and the service can open the directory. Turn it off with
+  `SNOOPY_CAMERA_FRAMES=0`; frames that are already there are still deleted when
+  they are old enough.
+
+## The archive
+
+What the camera has saved, [video](#saved-video) and [frames](#saved-frames), can be
+fetched by date and time over HTTP, for a program that analyses it: *the video
+from 16:00 to 16:10*, or *the picture at 16:05*. That is off until you set a
+token for it in `/etc/snoopy/camera.conf`:
+
+```bash
+echo "SNOOPY_CAMERA_ARCHIVE_TOKEN=$(openssl rand -hex 32)" | sudo tee -a /etc/snoopy/camera.conf >/dev/null
+sudo systemctl restart snoopy-camera.service
+```
+
+> [!WARNING]
+> The live picture shows what is on the screen now. The archive shows
+> **everything that was on it, for as long as it is kept: 30 days** of somebody's
+> messages, mail and bank account, and lets a program search it. Tell the people who use the
+> computer. Give the token only to what needs it, use a different one on every
+> computer, and keep less if less will do (`SNOOPY_CAMERA_VIDEO_DAYS`,
+> `SNOOPY_CAMERA_FRAMES_DAYS`).
+
+The token opens the archive and nothing else. The camera's own user name and
+password do not open it, so a video recorder that may watch the screen cannot look back.
+Without a token these pages do not exist. Everything is read-only.
+
+### Sign in
+
+| | |
+| --- | --- |
+| HTTP Digest | User name `archive`, and the token as the password. The token does not cross the network. Use this if you can |
+| `Authorization: Bearer TOKEN` | For clients that cannot do that. **The camera has no TLS: whoever can read the network can read the token**, and then the archive. Use it only on the same computer, or through SSH or a VPN |
+
+Either way the pictures themselves are not encrypted on the way, like the live video.
+
+### Ask for it
+
+The address is that of the ONVIF port, such as `http://192.0.2.20:8000`. Times are
+RFC 3339 and need a time zone: `2027-03-05T16:02:00Z`, or `2027-03-05T17:02:00+01:00`.
+`from` is included and `to` is not. `user` is optional and limits the answer to one person's
+sessions. Answers are always in UTC.
+
+| Endpoint | Answer |
+| --- | --- |
+| `GET /archive/segments?from=&to=&user=` | The video files that have something from that time, at most 1000, from at most 31 days: `{"segments": [{"id", "user", "start", "end", "bytes"}], "next"}` |
+| `GET /archive/video?from=&to=&user=` | One MP4 file with the video from that time, at most an hour (`SNOOPY_CAMERA_ARCHIVE_MAX_CLIP`). `HEAD` says only what it would be |
+| `GET /archive/frames?from=&to=&user=&limit=` | The saved frames, `limit` of them (100, at most 1000): `{"frames": [{"id", "user", "time", "bytes"}], "next"}` |
+| `GET /archive/frame?at=&user=&within=` | The newest frame (JPEG) from `at` or before, but not more than `within` (`5m`, at most `24h`) before. `X-Snoopy-Time` has its time |
+| `GET /archive/classification?at=&user=&within=` | What the [model](#activity-classification) makes of that frame now: `{"user", "time", "activities": ["web_browsing"], "source": "local"}`. `activities` has two if two [share the screen](#activity-classification) |
+
+`next`, if there is one, is the `from` to go on with. An error is
+`{"error": "..."}`; 404 means that nothing was saved from that time.
+
+```bash
+camera=http://192.0.2.20:8000
+curl --digest -u archive -G "$camera/archive/video" -D - -o clip.mp4 \
+  --data-urlencode from=2027-03-05T16:00:00Z --data-urlencode to=2027-03-05T16:10:00Z
+```
+
+**Video.** It is cut without being encoded again, so it can only start with a keyframe: at
+most two seconds before `from`. What it really covers is in `X-Snoopy-Start` and
+`X-Snoopy-End`, and a picture at media time *t* was on the camera at
+`X-Snoopy-Start` + *t*. It runs on from one saved file to the next. It ends early,
+and `X-Snoopy-Next` says where to go on, where
+
+- nothing was saved for more than five seconds: the screen was locked, nobody was
+  logged in, or the computer was off (a shorter gap shows the last picture for longer),
+- another person's session begins,
+- the picture has another size or other encoder settings, or
+- the clock was set back by more than five seconds.
+
+If a span begins in such a gap, the video begins after it. The last few seconds are not there
+yet: the camera writes two seconds at a time.
+
+**Frames** are only as dense as classification made them: at most one every
+five seconds, and none while the screen stays the same. If there is none from
+just before the time you want, an older one may still be right (`within`), or use the video.
+
+**Classification** is done when you ask, with the model that the camera uses anyway,
+and is neither saved nor counted in the metrics of what the screen shows. With
+`SNOOPY_CAMERA_ACTIVITY=remote` **the frame is sent to the remote model again**, and
+costs money; if that fails, the local model answers. At most ten a minute are
+answered (`SNOOPY_CAMERA_ARCHIVE_CLASSIFY_LIMIT`; `0` refuses them).
+
+At most two videos are sent at a time; a third client gets status 503 and
+`Retry-After`. Each request is logged with the time that was asked for. The
+local log, if that is where [logs go](telemetry.md#where-the-logs-are), also says from
+which address and for whose screen.
+
+### For AI assistants: MCP
+
+With the token set, the camera is also a [Model Context Protocol](https://modelcontextprotocol.io/)
+server, at `/mcp` on the same port (Streamable HTTP, without sessions). An assistant can
+then answer *what was on the screen at four o'clock?* Its tools only read:
+
+| Tool | Arguments | Answer |
+| --- | --- | --- |
+| `list_segments` | `from`, `to`, `user?` | The saved video files: when the computer was in use, and by whom |
+| `list_frames` | `from`, `to`, `user?`, `limit?` | The times of the saved frames |
+| `get_frame` | `at`, `user?`, `within?` | The frame as a picture, and its time |
+| `classify_frame` | `at`, `user?`, `within?` | What the camera's model makes of that frame: one activity, or two that share the screen |
+| `get_video` | `from`, `to`, `user?`, `embed?` | An address to download the video from, what it covers and its size. With `embed`, a video of less than 1 MB is in the answer too |
+
+Times and limits are those of the HTTP endpoints. The address from `get_video` works
+without signing in, because assistants usually cannot do that: for ten minutes, and
+only for that one video. Whoever gets to see the address in that time can watch it.
+It is void when the camera restarts.
+
+The server takes only `Authorization: Bearer TOKEN`, and the camera has no TLS. So
+do not send it across a network: connect through SSH, or use
+[snoopy-hub](hub.md#the-past-of-all-screens-mcp), which has TLS and asks all your
+cameras. Through SSH:
+
+```bash
+ssh -N -L 8000:127.0.0.1:8000 desk.example &
+claude mcp add --transport http desk http://127.0.0.1:8000/mcp --header "Authorization: Bearer $TOKEN"
+```
+
+> [!CAUTION]
+> What an assistant looks at goes to whoever runs its model. With these tools, that is
+> pictures of somebody's screen. Text on the screen, such as a web page, can also try to
+> give the assistant instructions; do not connect these tools to one that may act on
+> its own with other tools.
+
 ## Activity classification
 
 The camera can work out roughly what the screen is being used for, and count
@@ -91,7 +266,9 @@ right is for you to decide; the camera never goes to the next one by itself:
 Start with `local` if a trend is all you need. `remote` uses a model that can
 also read what is on the screen, but it costs money, and whoever runs it gets to
 see everything that the person at the computer sees.
-No picture, and no description of one, is ever written to the log. `1`, `true`
+No picture, and no description of one, is ever written to the log. The pictures
+that are classified are [saved on the computer](#saved-frames) where only root can
+see them, without the answer, unless you turn that off. `1`, `true`
 and `yes` mean `local`, and `0`, `false` and `no` mean `off`, as in version 0.7.0.
 
 | Activity | The screen shows |
@@ -461,6 +638,9 @@ while it waits. If a classification takes longer than the interval, samples are
 skipped, not queued. A still or locked screen costs next to nothing, but the
 memory stays in use.
 
+[Saving the frames](#saved-frames) takes about another 0.1 s of processor time
+for each one that is classified locally, to make a JPEG of it.
+
 With a [remote model](#use-a-remote-model), preparing a picture takes about 0.1 s
 of processor time. The local model is in memory as well, in case it is needed.
 
@@ -494,7 +674,7 @@ sudo firewall-cmd --reload
 
 | Port | For |
 | --- | --- |
-| 8000/tcp | ONVIF and snoopy-hub (`SNOOPY_CAMERA_ONVIF_PORT`); open it to the hub too |
+| 8000/tcp | ONVIF, snoopy-hub and [the archive](#the-archive) (`SNOOPY_CAMERA_ONVIF_PORT`); open it to the hub too |
 | 8555/tcp | RTSP (`SNOOPY_CAMERA_RTSP_PORT`); the video goes over the same connection |
 | 3702/udp | ONVIF discovery, only useful on the same network |
 
@@ -584,6 +764,12 @@ Flag, then environment, then default. systemd reads the environment from
 | `-activity-library` | `SNOOPY_CAMERA_ACTIVITY_LIBRARY` | `/usr/lib/snoopy/libonnxruntime.so` | ONNX Runtime, as installed by the packages |
 | `-activity-threshold` | `SNOOPY_CAMERA_ACTIVITY_THRESHOLD` | the model's, `0.7` | Least probability (0-1) of an activity |
 | `-activity-margin` | `SNOOPY_CAMERA_ACTIVITY_MARGIN` | the model's, `0.6` | Least distance (0-1) to the second most probable one |
+| `-frames` | `SNOOPY_CAMERA_FRAMES` | `true` | While the screen is classified, [save the pictures](#saved-frames) that are |
+| `-frames-dir` | `SNOOPY_CAMERA_FRAMES_DIR` | `/var/lib/snoopy-camera/frames` | Where; see `-video-dir` |
+| `-frames-days` | `SNOOPY_CAMERA_FRAMES_DAYS` | `30` | Delete them after this many days; `0` never does |
+| (none) | `SNOOPY_CAMERA_ARCHIVE_TOKEN` | | Turns on [the archive](#the-archive), and opens it; at least 24 characters, never logged |
+| `-archive-max-clip` | `SNOOPY_CAMERA_ARCHIVE_MAX_CLIP` | `1h` | Longest video that the archive gives out at once |
+| `-archive-classify-limit` | `SNOOPY_CAMERA_ARCHIVE_CLASSIFY_LIMIT` | `10` | How many saved frames a minute are classified on request; `0` for none |
 | `-activity-remote-url` | `SNOOPY_CAMERA_ACTIVITY_REMOTE_URL` | `https://api.anthropic.com` | Where the [remote model](#use-a-remote-model) is; gets pictures of the whole screen |
 | `-activity-remote-model` | `SNOOPY_CAMERA_ACTIVITY_REMOTE_MODEL` | `claude-haiku-5-5` | Its name |
 | `-activity-remote-size` | `SNOOPY_CAMERA_ACTIVITY_REMOTE_SIZE` | `1280x720` | Largest picture to send |
@@ -599,6 +785,9 @@ Flag, then environment, then default. systemd reads the environment from
   the network. As with other cameras, the video is not encrypted.
 - What ONVIF lets anyone ask before signing in is answered: the clock, the
   host name and the list of services.
+- What was saved can be read over the network only if you set a token for
+  [the archive](#the-archive). It is another secret than the password, so that
+  who may watch the screen now cannot look back.
 - The camera cannot be changed over the network, only through `camera.conf`.
 - Users cannot read `camera.conf` (mode 0600) or stop the service. They can
   stop their own recorder or send their own pictures instead: the first shows
@@ -622,6 +811,7 @@ Flag, then environment, then default. systemd reads the environment from
 | *Snoopy isn't recording* while someone is logged in | `journalctl --user -u snoopy` as that user |
 | The service stops with status 2 | A setting is missing or wrong; the log names it |
 | `ffmpeg has no usable H.264 encoder` | Fedora: `sudo dnf install openh264`; or an ffmpeg with `libx264` |
+| `refused a sign-in ... to the archive` | The token is wrong, or the client signed in with the camera's user name and password |
 | `activity classification is off` | The rest of the line says why, and what to run: usually `sudo snoopy-camera fetch-model` |
 | `remote activity classification failed` | The line has the reason; `sudo snoopy-camera activity-test --remote PICTURE` shows what the server says |
 

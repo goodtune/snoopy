@@ -40,6 +40,9 @@ type Sampler struct {
 	Latest  func() *Frame
 	Metrics Metrics
 	Log     *slog.Logger
+	// Keep, if not nil, is called with each picture that a model has just
+	// classified, and where. It must not wait.
+	Keep func(Frame, Source)
 }
 
 // Run samples every interval until ctx is done, and returns once the
@@ -110,6 +113,9 @@ func (s *Sampler) work(ctx context.Context, frames <-chan Frame, idle chan<- str
 				s.Metrics.Skipped(SkipError)
 			case r.Inference > 0:
 				s.Metrics.Inferred(r.Source, r.Inference)
+				if s.Keep != nil {
+					s.Keep(f, r.Source)
+				}
 			default:
 				s.Metrics.Skipped(SkipUnchanged)
 			}
