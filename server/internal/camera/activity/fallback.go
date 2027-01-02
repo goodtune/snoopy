@@ -16,6 +16,11 @@ const (
 	maxPause    = 15 * time.Minute
 )
 
+// retryAfter is the least time between two requests for a screen that stays
+// the same. It is a little less than 15 seconds, so that samples every 15
+// seconds can all try, even if the timer is not exact.
+const retryAfter = 14 * time.Second
+
 // FallbackMetrics receives what Fallback does.
 type FallbackMetrics interface {
 	// RemotePaused is called when the remote model is not asked because
@@ -26,7 +31,8 @@ type FallbackMetrics interface {
 }
 
 // Fallback asks a remote model and, if that fails for any reason, a local
-// one. It does not ask again while the screen looks the same.
+// one. It does not ask again while the screen looks the same, unless the
+// answer is not the remote model's: that one is provisional.
 type Fallback struct {
 	remote, local Classifier // local may be nil
 	metrics       FallbackMetrics
@@ -38,7 +44,7 @@ type Fallback struct {
 
 	failures int // in a row
 	pause    time.Duration
-	until    time.Time // when to try again, after maxFailures
+	until    time.Time // when to try again: the same screen, or any after maxFailures
 }
 
 // NewFallback returns a classifier that owns the others. Without a local one
@@ -64,27 +70,30 @@ func (c *Fallback) Classify(ctx context.Context, f Frame) (Result, error) {
 	if err := c.pre.run(f); err != nil {
 		return Result{}, err
 	}
-	if same(c.seen, c.pre.rgb) {
-		r := c.last
-		r.Inference = 0
-		return r, nil
+	again := c.last
+	again.Inference = 0
+	unchanged := same(c.seen, c.pre.rgb)
+	if unchanged && (!again.Provisional || time.Now().Before(c.until)) {
+		return again, nil
 	}
-	c.seen = c.seen[:0]
 	r, ok := c.ask(ctx, f)
 	switch {
 	case ctx.Err() != nil:
 		return Result{}, ctx.Err()
 	case ok:
+	case unchanged: // the provisional answer is still the best
+		return again, nil
 	case c.local == nil:
-		return Result{Activity: Unknown, Source: Remote, NoAnswer: true}, nil
+		r = Result{Activity: Unknown, Source: Remote, NoAnswer: true, Provisional: true}
 	default:
 		c.metrics.FellBack()
 		var err error
 		if r, err = c.local.Classify(ctx, f); err != nil {
 			return Result{}, err
 		}
+		r.Provisional = true
 	}
-	c.seen = append(c.seen, c.pre.rgb...)
+	c.seen = append(c.seen[:0], c.pre.rgb...)
 	c.last = r
 	return r, nil
 }
@@ -96,6 +105,7 @@ func (c *Fallback) ask(ctx context.Context, f Frame) (Result, bool) {
 		c.metrics.RemotePaused()
 		return Result{}, false
 	}
+	start := time.Now()
 	r, err := c.remote.Classify(ctx, f)
 	switch {
 	case ctx.Err() != nil:
@@ -108,6 +118,7 @@ func (c *Fallback) ask(ctx context.Context, f Frame) (Result, bool) {
 		return r, true
 	}
 	if c.failures++; c.failures < maxFailures {
+		c.until = start.Add(retryAfter)
 		return Result{}, false
 	}
 	c.pause = min(max(2*c.pause, minPause), maxPause)

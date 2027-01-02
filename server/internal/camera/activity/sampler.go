@@ -85,7 +85,7 @@ func (s *Sampler) work(ctx context.Context, frames <-chan Frame, idle chan<- str
 	var (
 		last   Result
 		lastID uint64
-		have   bool // last is the result for lastID
+		have   bool // last is the final result for lastID
 		failed bool
 	)
 	for f := range frames {
@@ -103,7 +103,7 @@ func (s *Sampler) work(ctx context.Context, frames <-chan Frame, idle chan<- str
 				s.Log.Warn(fmt.Sprintf("WARNING: cannot classify the screen: %v", err))
 			}
 		default:
-			last, lastID, have, failed = r, f.ID, !r.NoAnswer, false
+			last, lastID, have, failed = r, f.ID, !r.Provisional, false
 			switch {
 			case r.NoAnswer:
 				s.Metrics.Skipped(SkipError)

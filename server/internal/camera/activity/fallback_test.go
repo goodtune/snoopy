@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,6 +14,7 @@ import (
 
 // scripted answers with a, or fails with err, and counts.
 type scripted struct {
+	mu    sync.Mutex // for tests in which a Sampler asks
 	a     Activity
 	from  Source
 	err   error
@@ -20,8 +22,16 @@ type scripted struct {
 }
 
 func (c *scripted) Classify(context.Context, Frame) (Result, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.calls++
 	return Result{Activity: c.a, Source: c.from, Inference: time.Millisecond}, c.err
+}
+
+func (c *scripted) fix() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.err = nil
 }
 func (c *scripted) Close() error { return c.err }
 
@@ -116,7 +126,7 @@ func TestFallbackReusesAnUnchangedScreen(t *testing.T) {
 	if remote.calls != 1 {
 		t.Errorf("%d requests", remote.calls)
 	}
-	// The local answer is as good: the same picture is not sent again.
+	// The same picture is not sent again at once.
 	remote.err = errors.New("broken")
 	f = plain(color.RGBA{0, 200, 0, 255}, 9)
 	for range 3 {
@@ -147,9 +157,9 @@ func TestFallbackWithoutALocalModel(t *testing.T) {
 	remote := &scripted{a: Gaming, from: Remote, err: errors.New("broken")}
 	var m fellBack
 	c := NewFallback(remote, nil, &m, slog.New(slog.NewTextHandler(&logged, nil)))
-	f := plain(color.RGBA{200, 0, 0, 255}, 1)
-	for range maxFailures + 1 { // the same picture is tried again, for it has no answer yet
-		if r, err := c.Classify(t.Context(), f); err != nil || r.Activity != Unknown || r.Source != Remote || !r.NoAnswer {
+	next := changing()
+	for range maxFailures + 1 {
+		if r, err := c.Classify(t.Context(), next()); err != nil || r.Activity != Unknown || r.Source != Remote || !r.NoAnswer {
 			t.Errorf("%+v, %v", r, err)
 		}
 	}
@@ -173,4 +183,103 @@ func TestFallbackInterrupted(t *testing.T) {
 	if _, err := c.Classify(ctx, plain(color.RGBA{}, 1)); !errors.Is(err, context.Canceled) || c.failures != 0 || local.calls != 0 || m.back != 0 {
 		t.Errorf("%v, %d failures, %+v", err, c.failures, m)
 	}
+}
+
+// An answer that replaces the remote model's is only for now: on a screen
+// that stays the same, the remote model is asked again until it answers.
+func TestFallbackIsOnlyForNow(t *testing.T) {
+	type sampled map[string]int
+	still := func(t *testing.T, interval time.Duration, remote, local *scripted, steps func(wait func(time.Duration), m *recorded)) {
+		synctest.Test(t, func(t *testing.T) {
+			var l Classifier
+			if local != nil {
+				l = local
+			}
+			discard := slog.New(slog.DiscardHandler)
+			var m recorded
+			f := plain(color.RGBA{200, 0, 0, 255}, 1)
+			s := Sampler{
+				Classifier: NewFallback(remote, l, &fellBack{}, discard),
+				Latest:     func() *Frame { return &f },
+				Metrics:    &m, Log: discard,
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			stopped := make(chan struct{})
+			go func() { defer close(stopped); s.Run(ctx, interval) }()
+			wait := func(d time.Duration) { time.Sleep(d); synctest.Wait() }
+			wait(interval + time.Second) // after the first sample
+			steps(wait, &m)
+			cancel()
+			<-stopped
+		})
+	}
+	requests := func(t *testing.T, when string, c *scripted, want int) {
+		t.Helper()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.calls != want {
+			t.Errorf("%s: %d requests, want %d", when, c.calls, want)
+		}
+	}
+	broken := errors.New("timeout")
+
+	t.Run("one failure", func(t *testing.T) {
+		remote, local := &scripted{a: Gaming, from: Remote, err: broken}, &scripted{a: Terminal, from: Local}
+		still(t, 5*time.Second, remote, local, func(wait func(time.Duration), m *recorded) {
+			m.expect(t, "failed", sampled{"terminal": 1, "inferred 1ms": 1})
+			remote.fix()
+			wait(10 * time.Second)
+			m.expect(t, "too soon", sampled{"terminal": 2, "skipped unchanged": 2})
+			requests(t, "too soon", remote, 1)
+			wait(5 * time.Second)
+			m.expect(t, "asked again", sampled{"gaming": 1, "inferred 1ms": 1})
+			wait(time.Hour)
+			m.expect(t, "answered", sampled{"gaming": 720, "skipped unchanged": 720})
+			requests(t, "answered", remote, 2)
+			requests(t, "local", local, 1)
+		})
+	})
+	t.Run("every sample at 15s", func(t *testing.T) {
+		remote, local := &scripted{a: Gaming, from: Remote, err: broken}, &scripted{a: Terminal, from: Local}
+		still(t, 15*time.Second, remote, local, func(wait func(time.Duration), _ *recorded) {
+			wait(15 * time.Second)
+			requests(t, "the next sample", remote, 2)
+		})
+	})
+	t.Run("paused", func(t *testing.T) {
+		remote, local := &scripted{a: Gaming, from: Remote, err: broken}, &scripted{a: Terminal, from: Local}
+		still(t, 5*time.Second, remote, local, func(wait func(time.Duration), m *recorded) {
+			wait(30 * time.Second)
+			requests(t, "failing", remote, maxFailures)
+			remote.fix()
+			wait(minPause - 5*time.Second)
+			requests(t, "paused", remote, maxFailures)
+			m.expect(t, "paused", sampled{"terminal": 18, "inferred 1ms": 1, "skipped unchanged": 17})
+			wait(5 * time.Second)
+			requests(t, "after the pause", remote, maxFailures+1)
+			wait(time.Hour)
+			requests(t, "answered", remote, maxFailures+1)
+			requests(t, "local", local, 1)
+		})
+	})
+	t.Run("no local model", func(t *testing.T) {
+		remote := &scripted{a: Gaming, from: Remote, err: broken}
+		still(t, 5*time.Second, remote, nil, func(wait func(time.Duration), m *recorded) {
+			remote.fix()
+			wait(10 * time.Second)
+			requests(t, "too soon", remote, 1)
+			m.expect(t, "too soon", sampled{"unknown": 3, "skipped error": 3})
+			wait(time.Hour)
+			requests(t, "answered", remote, 2)
+			m.expect(t, "answered", sampled{"gaming": 720, "inferred 1ms": 1, "skipped unchanged": 719})
+		})
+	})
+	t.Run("unknown is an answer", func(t *testing.T) {
+		remote, local := &scripted{a: Unknown, from: Remote}, &scripted{a: Terminal, from: Local}
+		still(t, 5*time.Second, remote, local, func(wait func(time.Duration), _ *recorded) {
+			wait(time.Hour)
+			requests(t, "remote", remote, 1)
+			requests(t, "local", local, 0)
+		})
+	})
 }

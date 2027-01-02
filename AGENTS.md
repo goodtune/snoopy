@@ -276,7 +276,9 @@ CI mirrors these commands; keep them passing locally before pushing.
     the remote classifier.
   - The remote classifier works without cgo, through Anthropic's official SDK;
     no HTTP by hand, and no environment variables of the SDK's. One attempt for
-    each picture, no retries, no redirects. Any failure means the local model.
+    each sample, no retries within it, no redirects. Any failure means the local
+    model, whose answer is provisional: on a screen that stays the same,
+    `Fallback` asks again at a later sample.
     Look things up in the API's documentation before changing the request: what
     a model does not support is a 400, which looks like a fallback.
   - Its key is only an environment variable, never in a flag, `-help`, a log, an

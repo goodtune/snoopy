@@ -239,13 +239,17 @@ there is also a random `traceparent`, so that a gateway can continue the trace.
 
 Nothing is sent while the screen is locked, while nobody is logged in, while
 there is no picture, or while the screen has not changed: then the last answer
-counts again.
+counts again. Only if that answer is not from the remote model, because a request
+failed, the picture is [sent again](#when-it-fails).
 
 #### When it fails
 
-There is one attempt for each picture. If there is no answer in time, or an
+There is one attempt for each sample. If there is no answer in time, or an
 error, a refusal or anything but one of the activities, the local model answers
-instead. After three failures in a row the remote model is left alone for a
+instead. That is only for now: if the screen then stays the same, the remote
+model is asked again at a later sample, at least about 15 seconds after the last
+request, until it has answered once. An `unknown` from the remote model is an
+answer too. After three failures in a row the remote model is left alone for a
 minute, then tried once, then left alone for two minutes, and so on up to 15.
 The log has one line when that begins and one when it works again. Single
 failures are only in the [metrics](telemetry.md#camera)
@@ -254,7 +258,7 @@ lines go to the collector and [not to the journal](telemetry.md#where-the-logs-a
 
 Through a gateway, answers typically took about 2 s (1.8 to 3.9 s) in a first
 trial. Now and then one may take longer than the 10 s that the camera waits; the
-local model then answers for that picture.
+local model then answers until the next request.
 
 #### What it costs
 

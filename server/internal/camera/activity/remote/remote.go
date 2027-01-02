@@ -4,7 +4,7 @@
 // administrator chose it.
 //
 // It is pure Go, through the official SDK, and works without cgo. It makes one
-// attempt for each picture and never waits for longer than the timeout; what
+// attempt for each call and never waits for longer than the timeout; what
 // to do when that fails is up to activity.Fallback.
 package remote
 

@@ -68,8 +68,12 @@ type Result struct {
 	Source Source // which model answered
 
 	// NoAnswer means that there was no model to ask, so that the activity is
-	// Unknown only for now: the same picture should be tried again.
+	// Unknown only for now.
 	NoAnswer bool
+
+	// Provisional means that a better answer may come later: the classifier
+	// should be given the same picture again, and decides when to try.
+	Provisional bool
 
 	// Inference is how long the model ran, or 0 if it did not have to
 	// because the screen looks as it did the last time.

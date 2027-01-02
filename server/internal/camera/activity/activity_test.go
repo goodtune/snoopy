@@ -412,7 +412,7 @@ func TestClassifierReusesAnUnchangedScreen(t *testing.T) {
 	}
 	step(color.RGBA{200, 0, 0, 255}, Gaming, 1)
 	step(color.RGBA{200, 0, 0, 255}, Gaming, 1)
-	if r, _ := c.Classify(t.Context(), plain(color.RGBA{200, 0, 0, 255}, 0)); r.Inference != 0 || r.Score == 0 {
+	if r, _ := c.Classify(t.Context(), plain(color.RGBA{200, 0, 0, 255}, 0)); r.Inference != 0 || r.Score == 0 || r.Provisional {
 		t.Errorf("repeated: %+v", r)
 	}
 	// Something small on the screen.
@@ -484,7 +484,7 @@ func TestSampler(t *testing.T) {
 				mu.Unlock()
 				time.Sleep(d)
 				if none {
-					return Result{Activity: Unknown, Source: Remote, NoAnswer: true}, nil
+					return Result{Activity: Unknown, Source: Remote, NoAnswer: true, Provisional: true}, nil
 				}
 				return Result{Activity: Gaming, Inference: d}, err
 			}},
