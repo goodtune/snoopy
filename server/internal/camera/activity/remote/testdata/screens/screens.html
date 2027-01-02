@@ -1,0 +1,139 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Synthetic screens</title>
+<!-- render.js opens this once for each screen: screens.html#NAME. Everything in
+it is made up. -->
+<style>
+  * { box-sizing: border-box; margin: 0 }
+  body { width: 1920px; height: 1080px; overflow: hidden; background: linear-gradient(135deg, #24506b, #6d8f72); font: 16px sans-serif }
+  .window { position: absolute; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 0 24px #000a; border: 1px solid #555 }
+  .title { background: #303030; color: #ddd; text-align: center; padding: 8px; flex: none }
+  .address { background: #444; padding: 7px 14px; flex: none }
+  .address span { display: block; background: #2a2a2a; color: #ccc; border-radius: 14px; padding: 5px 16px }
+  pre { background: #171421; color: #d0cfcc; font: 17px/1.36 "DejaVu Sans Mono", monospace; padding: 12px; flex: 1; white-space: pre-wrap }
+  canvas { flex: 1; min-height: 0; width: 100% }
+  .add { background: #113d1e } .del { background: #4a1a1f }
+  .add, .del, .same { display: block }
+  .key { color: #c678dd } .name { color: #61afef } .text { color: #98c379 } .dim { color: #8b8b93 } .ok { color: #33d17a }
+  .box { display: block; border: 1px solid #77767b; border-radius: 6px; padding: 8px; margin-top: 14px }
+</style>
+<body></body>
+<script>
+const assistant = `<span class="dim">&gt; Orders with no items crash the report. Fix it and add a test.</span>
+
+<span class="ok">●</span> The crash comes from dividing by the number of items. I will return early
+  for an empty order, and make the rounding explicit.
+
+<span class="ok">●</span> <b>Edit</b>(src/report.py)
+  <span class="dim">Added 6 lines, removed 3 lines</span>
+<span class="same">  41   <span class="key">def</span> <span class="name">average_price</span>(order):</span><span class="del">  42 -     total = sum(i.price * i.count for i in order.items)</span><span class="del">  43 -     return total / len(order.items)</span><span class="add">  42 +     <span class="key">if not</span> order.items:</span><span class="add">  43 +         <span class="key">return</span> Decimal(0)</span><span class="add">  44 +     total = sum(i.price * i.count <span class="key">for</span> i <span class="key">in</span> order.items)</span><span class="add">  45 +     count = sum(i.count <span class="key">for</span> i <span class="key">in</span> order.items)</span><span class="add">  46 +     <span class="key">return</span> (total / count).quantize(CENT, ROUND_HALF_UP)</span><span class="same">  47</span><span class="same">  48   <span class="key">def</span> <span class="name">summary</span>(orders):</span><span class="del">  49 -     return [average_price(o) for o in orders]</span><span class="add">  49 +     <span class="key">return</span> {o.id: average_price(o) <span class="key">for</span> o <span class="key">in</span> orders}</span>
+<span class="ok">●</span> <b>Edit</b>(tests/test_report.py)
+  <span class="dim">Added 4 lines</span>
+<span class="same">  17   <span class="key">from</span> report <span class="key">import</span> average_price</span><span class="add">  18 + </span><span class="add">  19 + <span class="key">def</span> <span class="name">test_empty_order</span>():</span><span class="add">  20 +     order = Order(id=<span class="text">"A-1"</span>, items=[])</span><span class="add">  21 +     <span class="key">assert</span> average_price(order) == 0</span>
+<span class="ok">●</span> <b>Run</b>(pytest -q)
+  <span class="dim">14 passed in 0.31s</span>
+
+<span class="ok">●</span> Empty orders now give 0. The function also weighed each line equally before,
+  whatever its count; that is fixed too.
+<span class="box">&gt; now do the same for the monthly summary█</span>`;
+
+const prompt = '<span class="ok">user@desktop</span>:<span class="name">~</span>$ ';
+const files = prompt + `ls -l
+total 48
+drwxr-xr-x. 2 user user 4096 Mar  3 09:12 <span class="name">Desktop</span>
+drwxr-xr-x. 5 user user 4096 Mar  4 18:40 <span class="name">Documents</span>
+drwxr-xr-x. 3 user user 4096 Mar  5 08:02 <span class="name">Downloads</span>
+drwxr-xr-x. 2 user user 4096 Feb 11 20:17 <span class="name">Music</span>
+drwxr-xr-x. 4 user user 4096 Feb 27 16:33 <span class="name">Pictures</span>
+` + prompt + `df -h
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/nvme0n1p3  475G  212G  261G  45% /
+tmpfs            16G  4.0M   16G   1% /tmp
+/dev/nvme0n1p2  974M  402M  505M  45% /boot
+/dev/nvme0n1p1  599M   20M  580M   4% /boot/efi
+`;
+const network = prompt + `ping -c 4 192.0.2.10
+PING 192.0.2.10 (192.0.2.10) 56(84) bytes of data.
+64 bytes from 192.0.2.10: icmp_seq=1 ttl=64 time=0.412 ms
+64 bytes from 192.0.2.10: icmp_seq=2 ttl=64 time=0.387 ms
+64 bytes from 192.0.2.10: icmp_seq=3 ttl=64 time=0.401 ms
+64 bytes from 192.0.2.10: icmp_seq=4 ttl=64 time=0.395 ms
+
+--- 192.0.2.10 ping statistics ---
+4 packets transmitted, 4 received, 0% packet loss, time 3062ms
+rtt min/avg/max/mdev = 0.387/0.398/0.412/0.009 ms
+` + prompt + `sudo dnf upgrade
+Package              Arch    Version          Repository      Size
+Upgrading:
+ curl                x86_64  8.11.1-4         updates      450.6 KiB
+ less                x86_64  668-2            updates      397.0 KiB
+ tzdata              noarch  2025a-1          updates        1.6 MiB
+
+Transaction Summary:
+ Upgrading:          3 packages
+
+Is this ok [y/N]: y
+<span class="ok">Complete!</span>
+` + prompt + '█';
+
+// A strategy game, seen from above.
+function game(c) {
+  c.width = c.clientWidth; c.height = c.clientHeight;
+  const g = c.getContext('2d'), w = c.width, h = c.height;
+  let seed = 7;
+  const r = n => (seed = (seed * 48271) % 2147483647) % n;
+  const disc = (x, y, size, color) => { g.fillStyle = color; g.beginPath(); g.arc(x, y, size, 0, 7); g.fill(); };
+  g.fillStyle = '#5b8c3a'; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 2500; i++) { g.fillStyle = ['#547f35', '#63963f', '#6ea046'][r(3)]; g.fillRect(r(w), r(h), 14, 9); }
+  g.strokeStyle = '#2f76a8'; g.lineWidth = 90; g.beginPath(); g.moveTo(w * .62, 0); g.bezierCurveTo(w * .5, h * .4, w * .85, h * .5, w * .7, h); g.stroke();
+  for (let i = 0; i < 110; i++) { const x = r(w), y = r(h * .8 | 0); g.fillStyle = '#4a3020'; g.fillRect(x - 3, y, 6, 20); disc(x, y - 6, 17, '#27541f'); disc(x - 5, y - 11, 9, '#3b7330'); }
+  for (const [x, y, roof] of [[.2, .3, '#a33'], [.3, .38, '#a33'], [.16, .5, '#a33'], [.86, .25, '#36a'], [.9, .42, '#36a']]) {
+    g.fillStyle = '#b9a582'; g.fillRect(w * x - 45, h * y - 20, 90, 55);
+    g.fillStyle = roof; g.beginPath(); g.moveTo(w * x - 58, h * y - 20); g.lineTo(w * x, h * y - 68); g.lineTo(w * x + 58, h * y - 20); g.fill();
+    g.fillStyle = '#33261a'; g.fillRect(w * x - 9, h * y + 8, 18, 27);
+  }
+  for (let i = 0; i < 24; i++) {
+    const blue = i > 13, x = w * (blue ? .78 : .34) + r(w * .14 | 0), y = h * .5 + r(h * .2 | 0);
+    g.strokeStyle = '#7f6'; g.lineWidth = 2; if (!blue) { g.beginPath(); g.ellipse(x, y + 14, 16, 7, 0, 0, 7); g.stroke(); }
+    g.fillStyle = blue ? '#47c' : '#c33'; g.fillRect(x - 7, y - 8, 14, 22); disc(x, y - 14, 7, '#e5b990');
+    g.fillStyle = '#300'; g.fillRect(x - 14, y - 30, 28, 5); g.fillStyle = '#3e3'; g.fillRect(x - 14, y - 30, 10 + r(18), 5);
+  }
+  const panel = (x, y, pw, ph) => { g.fillStyle = '#2b2118'; g.fillRect(x, y, pw, ph); g.strokeStyle = '#b8924a'; g.lineWidth = 4; g.strokeRect(x + 2, y + 2, pw - 4, ph - 4); };
+  panel(0, 0, w, 46);
+  g.fillStyle = '#ffe9b0'; g.font = 'bold 20px serif';
+  g.fillText('Gold 1250     Wood 840     Food 36/50', 24, 30); g.fillText('12:47', w - 90, 30);
+  panel(0, h - 190, w, 190); panel(12, h - 178, 220, 166);
+  g.fillStyle = '#4b7a30'; g.fillRect(20, h - 170, 204, 150); g.fillStyle = '#2f76a8'; g.fillRect(140, h - 170, 14, 150);
+  for (let i = 0; i < 16; i++) { g.fillStyle = i % 2 ? '#47c' : '#e33'; g.fillRect((i % 2 ? 165 : 40) + r(50), h - 150 + r(110), 6, 6); }
+  g.fillStyle = '#ffe9b0'; g.fillText('Swordsmen (14)', 260, h - 140); g.fillText('Attack 9   Armour 3', 260, h - 105);
+  for (let i = 0; i < 8; i++) { const x = w - 300 + i % 4 * 70, y = h - 168 + (i >> 2) * 76; panel(x, y, 62, 66); disc(x + 31, y + 33, 17, ['#c33', '#db3', '#4a4', '#47c'][(i * 3) % 4]); }
+}
+
+function add(x, y, w, h, title, content, address) {
+  const e = document.createElement('div');
+  e.className = 'window';
+  e.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
+  e.innerHTML = (title ? `<div class="title">${title}</div>` : '') + (address ? `<div class="address"><span>${address}</span></div>` : '') +
+    (content === game ? '<canvas></canvas>' : `<pre>${content}</pre>`);
+  document.body.append(e);
+  if (content === game) game(e.querySelector('canvas'));
+}
+
+({
+  'code-and-game': () => {
+    add(0, 0, 960, 1080, 'Terminal', assistant);
+    add(960, 0, 960, 1080, 'River Kingdoms - Web Browser', game, 'https://games.example.com/river-kingdoms');
+  },
+  'assistant': () => add(0, 0, 1920, 1080, 'Terminal', assistant),
+  'shell': () => add(0, 0, 1920, 1080, 'Terminal', files + network),
+  'game': () => add(0, 0, 1920, 1080, '', game),
+  'game-over-terminal': () => {
+    add(0, 0, 1920, 1080, 'Terminal', files + network);
+    add(330, 110, 1420, 860, 'River Kingdoms', game);
+  },
+  'two-terminals': () => {
+    add(0, 0, 960, 1080, 'Terminal', files);
+    add(960, 0, 960, 1080, 'Terminal', network);
+  },
+})[location.hash.slice(1)]();
+</script>
