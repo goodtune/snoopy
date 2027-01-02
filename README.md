@@ -16,7 +16,9 @@ It has four parts, all in one package:
   that gets the live picture from the recorders and shows it on the network,
   after a sign-in, as an ONVIF network camera: to a video recorder such as
   UniFi Protect, to players such as VLC and to the hub
-  ([snoopy-camera](#watch-the-screen-snoopy-camera)).
+  ([snoopy-camera](#watch-the-screen-snoopy-camera)). It can also count what the
+  screen is used for, with a model on the computer or, only if you choose that,
+  a remote one.
 - **Hub** (`snoopy-hub`, optional, one per network): a web app on the usual
   HTTPS port that lists every desktop running `snoopy-camera` and shows their
   screens, one at a time or several together
@@ -42,6 +44,9 @@ capturing long-running screen activity without manual effort.
   (digest sign-in: the password does not cross the network). The video itself
   is not encrypted, so open its ports only to the viewers that need them
   ([firewall](docs/camera.md#firewall)).
+- With `SNOOPY_CAMERA_ACTIVITY=remote`, and only then, `snoopy-camera` sends
+  pictures of the whole screen to the model that you configure
+  ([privacy](docs/camera.md#use-a-remote-model)).
 - `snoopy-hub` shows the screens of many desktops to whoever can open it: give
   it a password too ([security](docs/hub.md#security-and-privacy)).
 
@@ -143,6 +148,21 @@ systemctl --user daemon-reload
 systemctl --user enable --now snoopy.service
 snoopy -version
 ```
+
+### Upgrading to 0.8.0
+
+Nothing has to change in a configuration that works with 0.7.0. What is new
+concerns only the camera's optional
+[activity classification](docs/camera.md#activity-classification):
+
+- `SNOOPY_CAMERA_ACTIVITY` now takes `off` (the default), `local` or `remote`.
+  The values of 0.7.0 still work: `1`, `true` and `yes` mean `local`, and `0`,
+  `false` and `no` mean `off`. Nothing but `remote` sends pictures anywhere. The
+  model that `fetch-model` or `import-model` installed stays valid.
+- If you have it on and export metrics: `snoopy.camera.activity.classifications`
+  and `snoopy.camera.activity.inference.duration` now have an attribute
+  `source` (`local` or `remote`), so they are new series. Queries that sum by
+  `activity`, as in the [telemetry guide](docs/telemetry.md#camera), still work.
 
 ### Upgrading to 0.7.0
 
