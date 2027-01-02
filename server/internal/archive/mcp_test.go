@@ -139,6 +139,9 @@ func TestCallTools(t *testing.T) {
 			!strings.HasPrefix(v.URL, s.URL+"/archive/download?") || time.Until(v.Expires) > archive.LinkTime || time.Until(v.Expires) < archive.LinkTime-time.Minute {
 			t.Errorf("get_video: %s", textOf(r))
 		}
+		if !strings.Contains(textOf(r), v.URL) {
+			t.Errorf("the address is not in the text as it is: %s", textOf(r))
+		}
 		if embed {
 			if e, ok := r.Content[1].(*mcp.EmbeddedResource); !ok || string(e.Resource.Blob) != archivetest.Video || e.Resource.MIMEType != "video/mp4" {
 				t.Errorf("video: %+v", r.Content[1])

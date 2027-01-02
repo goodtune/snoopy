@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -224,11 +225,13 @@ func addTool[In, Out any](s *mcp.Server, m *MCP, t tool, do func(context.Context
 			var none Out
 			return nil, none, m.public(ctx, err)
 		}
-		text, err := json.Marshal(out)
-		if err != nil {
+		var text strings.Builder
+		e := json.NewEncoder(&text)
+		e.SetEscapeHTML(false) // a model that copies an address must find & in it, not \u0026
+		if err := e.Encode(out); err != nil {
 			return nil, out, err
 		}
-		return &mcp.CallToolResult{Content: append([]mcp.Content{&mcp.TextContent{Text: string(text)}}, more...)}, out, nil
+		return &mcp.CallToolResult{Content: append([]mcp.Content{&mcp.TextContent{Text: strings.TrimSpace(text.String())}}, more...)}, out, nil
 	})
 }
 
