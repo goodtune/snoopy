@@ -175,6 +175,16 @@ func TestLoadModel(t *testing.T) {
 	}
 }
 
+// The descriptions of version 0.8.0. Another checksum makes every model that is
+// installed useless until its administrator prepares it again, so it must not
+// change by accident, for example with the remote model's prompt.
+func TestInstalledModelsStayValid(t *testing.T) {
+	const since080 = "4a282baba5a94095bcc99601c95d1b34009e4becf3e291b55f30c89464df93b6"
+	if got := PromptsSHA256(); got != since080 {
+		t.Errorf("Prompts or Activities changed (%s): every model has to be fetched or imported again. If that is meant, say so in the upgrade notes and change this test", got)
+	}
+}
+
 // A model that was prepared with other descriptions is told from one that is
 // broken, because fetching it again helps.
 func TestStaleModel(t *testing.T) {
