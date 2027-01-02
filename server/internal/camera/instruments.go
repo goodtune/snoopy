@@ -53,7 +53,7 @@ type instruments struct {
 
 	archiveRequests metric.Int64Counter
 
-	activities        metric.Int64Counter
+	activities        metric.Float64Counter
 	activitySkipped   metric.Int64Counter
 	inferenceDuration metric.Float64Histogram
 	remoteRequests    metric.Int64Counter
@@ -85,7 +85,8 @@ func newInstruments(t *telemetry.Telemetry) *instruments {
 	in.stillsDropped = counter("snoopy.camera.archive.frames.dropped", "{frame}", "Classified pictures of the screen that were not saved, by reason")
 	in.stillsDeleted = counter("snoopy.camera.archive.frames.deleted", "{frame}", "Saved pictures of the screen that were deleted, by reason")
 	in.archiveRequests = counter("snoopy.camera.archive.requests", "{request}", "Questions to the archive of saved video and frames, by operation, by how they came and by result")
-	in.activities = counter("snoopy.camera.activity.classifications", "{classification}", "Completed classifications of the screen, by activity and by where the model runs")
+	in.activities, _ = t.Meter.Float64Counter("snoopy.camera.activity.classifications", metric.WithUnit("{classification}"),
+		metric.WithDescription("Completed classifications of the screen, by activity and by where the model runs; 0.5 for each of two activities that share the screen"))
 	in.activitySkipped = counter("snoopy.camera.activity.skipped", "{sample}", "Samples of the screen for which the model did not run, by reason")
 	in.inferenceDuration, _ = t.Meter.Float64Histogram("snoopy.camera.activity.inference.duration", metric.WithUnit("s"),
 		metric.WithDescription("Time that the model took for one picture; for a remote one, the whole request"),
@@ -117,8 +118,8 @@ func (in *instruments) archiveRequest(ctx context.Context, operation, via, resul
 }
 
 // Classified, Inferred and Skipped implement activity.Metrics.
-func (in *instruments) Classified(a activity.Activity, s activity.Source) {
-	in.activities.Add(context.Background(), 1, metric.WithAttributes(attribute.String("activity", string(a)), attribute.String("source", string(s))))
+func (in *instruments) Classified(a activity.Activity, s activity.Source, share float64) {
+	in.activities.Add(context.Background(), share, metric.WithAttributes(attribute.String("activity", string(a)), attribute.String("source", string(s))))
 }
 
 func (in *instruments) Inferred(s activity.Source, d time.Duration) {

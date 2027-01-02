@@ -97,6 +97,8 @@ go vet -tags onnx ./... && go test -race -tags onnx ./internal/camera/... ./cmd/
 golangci-lint run --build-tags onnx ./internal/camera/... ./cmd/snoopy-camera
 # Sends the pictures in DIR/<activity>/ to the remote model at three sizes (about $0.03 for 100):
 SNOOPY_TEST_ACTIVITY_IMAGES=DIR SNOOPY_TEST_ACTIVITY_REMOTE_KEY=... go test -run EvaluateRemote -timeout 1h -v ./internal/camera/activity/remote
+# Synthetic pictures for that (needs Playwright; do not commit them):
+node internal/camera/activity/remote/testdata/screens/render.js DIR
 # With the files of the supported model (model.onnx, tokenizer.json):
 SNOOPY_TEST_ACTIVITY_FILES=DIR go test -tags onnx -run SupportedModel -v ./internal/camera/activity/modeldir
 # With a model directory, and pictures sorted into one directory per activity:
@@ -316,12 +318,26 @@ CI mirrors these commands; keep them passing locally before pushing.
     official builds send telemetry to Microsoft by default.
   - It reads the picture that the director has decoded anyway; do not decode
     another. One thread, no spinning, no queue, no allocation for each picture.
-  - Never log a result or a score, and never save one: the pictures that were
-    classified are kept (`stills`), and can be classified again. Encoding them
-    for the disk happens in `stills`' goroutine; the sampler never waits for it.
+  - Never log a result or a score, keep them out of spans, and never save one:
+    the pictures that were classified are kept (`stills`), and can be classified
+    again. Encoding them for the disk happens in `stills`' goroutine; the
+    sampler never waits for it. A picture is kept once, also if it has two
+    activities.
+  - Each picture adds exactly 1 to `snoopy.camera.activity.classifications`, in
+    shares if it has two activities (`Result.Second`; two at most, and only from
+    the remote model).
+  - The remote model's descriptions (`remote/prompt.go`) are not the local
+    one's `Prompts`, so they can change without the next point. Keep the table in
+    `docs/camera.md` in line with them, and the prompt short: each picture pays
+    for it. The model answers without thinking and goes by the look of things,
+    so let it write down what it sees in a field of its own, before the
+    activities (the order of the schema counts), and enforce the rest in
+    `answer.result`. Try a change with the real model before a release;
+    `remote/testdata/screens/render.js` makes synthetic pictures for that, which
+    prove less than real screenshots.
   - Changing `Prompts` or `Activities` makes every administrator run
     `fetch-model` or `import-model` again: `LoadModel` refuses a directory made
-    with others (`PromptsSHA256`). Mention it in the release. Choose prompts and
+    with others (`PromptsSHA256`, pinned by `TestInstalledModelsStayValid`). Mention it in the release. Choose prompts and
     limits with one set of pictures and judge them with another.
 - **System tests** (`systemtest/`) live in their own module, so that the
   client library stays out of `server/go.mod`. They talk to the camera with

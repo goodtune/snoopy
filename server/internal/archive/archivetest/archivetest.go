@@ -50,9 +50,9 @@ func (a *Archive) Frame(_ context.Context, at archive.At) (archive.Frame, []byte
 	return Frame, []byte(JPEG), a.ask(archive.OpFrame, at.User)
 }
 
-// Classify implements archive.Archive.
+// Classify implements archive.Archive. The screen is split.
 func (a *Archive) Classify(_ context.Context, at archive.At) (archive.Classification, error) {
-	return archive.Classification{User: "alex", Time: Start, Activities: []string{"gaming"}, Source: "local"}, a.ask(archive.OpClassify, at.User)
+	return archive.Classification{User: "alex", Time: Start, Activities: []string{"software_development", "gaming"}, Source: "remote"}, a.ask(archive.OpClassify, at.User)
 }
 
 // Clip implements archive.Archive.

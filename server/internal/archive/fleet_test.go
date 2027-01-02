@@ -230,7 +230,7 @@ func TestFleet(t *testing.T) {
 	if i, ok := r.Content[len(r.Content)-1].(*mcp.ImageContent); !ok || string(i.Data) != archivetest.JPEG || !strings.Contains(textOf(r), `"camera":"desk-1"`) || !strings.Contains(textOf(r), `"user":"alex"`) {
 		t.Errorf("get_frame: %+v", r)
 	}
-	if got := textOf(call(t, c, "classify_frame", with(aTime, "camera", "desk"))); !strings.Contains(got, `"activities":["gaming"]`) || !strings.Contains(got, `"camera_name":"desk"`) {
+	if got := textOf(call(t, c, "classify_frame", with(aTime, "camera", "desk"))); !strings.Contains(got, `"activities":["software_development","gaming"]`) || !strings.Contains(got, `"camera_name":"desk"`) {
 		t.Errorf("classify_frame: %s", got)
 	}
 	if got := textOf(call(t, c, "get_video", with(anHour, "camera", "desk"))); !strings.Contains(got, `"url":"https://`) || !strings.Contains(got, `camera=desk-1`) {

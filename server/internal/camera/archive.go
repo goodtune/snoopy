@@ -114,7 +114,11 @@ func (a *savedArchive) Classify(ctx context.Context, at archive.At) (archive.Cla
 	if err != nil {
 		return archive.Classification{}, err
 	}
-	return archive.Classification{User: f.User, Time: f.Time, Activities: []string{string(r.Activity)}, Source: string(r.Source)}, nil
+	activities := []string{string(r.Activity)}
+	if r.Second != "" {
+		activities = append(activities, string(r.Second))
+	}
+	return archive.Classification{User: f.User, Time: f.Time, Activities: activities, Source: string(r.Source)}, nil
 }
 
 func (a *savedArchive) cut(ctx context.Context, q archive.Query) (*clip.Cut, archive.Clip, error) {

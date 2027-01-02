@@ -91,7 +91,7 @@ when the clocks go back is ambiguous there. What is in the file is not:
   not sleep and its clock was not set.
 
 The screen in the picture is up to a second or two older than that, and on a
-still screen up to half a minute. Files from before version 0.9 have neither:
+still screen up to half a minute. Files from version 0.9.0 and before have neither:
 there, count from the time in the name. If two files of a person start in the
 same second, the second one is called `..._alex~2.mp4`.
 
@@ -175,7 +175,7 @@ sessions. Answers are always in UTC.
 | `GET /archive/video?from=&to=&user=` | One MP4 file with the video from that time, at most an hour (`SNOOPY_CAMERA_ARCHIVE_MAX_CLIP`). `HEAD` says only what it would be |
 | `GET /archive/frames?from=&to=&user=&limit=` | The saved frames, `limit` of them (100, at most 1000): `{"frames": [{"id", "user", "time", "bytes"}], "next"}` |
 | `GET /archive/frame?at=&user=&within=` | The newest frame (JPEG) from `at` or before, but not more than `within` (`5m`, at most `24h`) before. `X-Snoopy-Time` has its time |
-| `GET /archive/classification?at=&user=&within=` | What the [model](#activity-classification) makes of that frame now: `{"user", "time", "activities": ["web_browsing"], "source": "local"}` |
+| `GET /archive/classification?at=&user=&within=` | What the [model](#activity-classification) makes of that frame now: `{"user", "time", "activities": ["web_browsing"], "source": "local"}`. `activities` has two if two [share the screen](#activity-classification) |
 
 `next`, if there is one, is the `from` to go on with. An error is
 `{"error": "..."}`; 404 means that nothing was saved from that time.
@@ -227,7 +227,7 @@ then answer *what was on the screen at four o'clock?* Its tools only read:
 | `list_segments` | `from`, `to`, `user?` | The saved video files: when the computer was in use, and by whom |
 | `list_frames` | `from`, `to`, `user?`, `limit?` | The times of the saved frames |
 | `get_frame` | `at`, `user?`, `within?` | The frame as a picture, and its time |
-| `classify_frame` | `at`, `user?`, `within?` | What the camera's model makes of that frame |
+| `classify_frame` | `at`, `user?`, `within?` | What the camera's model makes of that frame: one activity, or two that share the screen |
 | `get_video` | `from`, `to`, `user?`, `embed?` | An address to download the video from, what it covers and its size. With `embed`, a video of less than 1 MB is in the answer too |
 
 Times and limits are those of the HTTP endpoints. The address from `get_video` works
@@ -274,9 +274,9 @@ and `yes` mean `local`, and `0`, `false` and `no` mean `off`, as in version 0.7.
 | Activity | The screen shows |
 | --- | --- |
 | `gaming` | A game |
-| `terminal` | A terminal |
+| `terminal` | A terminal. For the remote model, only one that shows no code: commands and their output, logs, system tools |
 | `web_browsing` | A web browser |
-| `software_development` | A code editor or IDE |
+| `software_development` | A code editor or IDE. For the remote model, source code, a diff or a coding assistant in any window, also in a terminal |
 | `office_productivity` | A document, spreadsheet, presentation, calendar or e-mail |
 | `video_playback` | A film or video |
 | `messaging` | A chat |
@@ -291,6 +291,33 @@ the screen is locked or there is no picture, nothing is classified. If the
 screen has not changed (apart from something as small as the clock), the last
 answer is counted again without asking a model, so the counter's share of an
 activity is its share of the time.
+
+Every picture counts as 1. The local model always gives one answer. The remote
+one can name two activities if two windows lie next to each other, side by side
+or one above the other, neither covers the other, and each fills a third of the
+screen or more. Then each activity counts as 0.5, and so do the samples that
+repeat the answer. Overlap is never a split: if a window lies on top of another,
+only the one on top counts, as 1, however much of the other shows around it.
+Small overlays make no difference. Two windows with the same activity, such as
+two terminals side by side, are one activity and count as 1.
+
+The remote model first writes down two things that it sees: how the windows lie,
+and whether a terminal shows code. The camera holds it to them. If the windows
+are not side by side, only the first activity counts, even if the model names
+two. And if a terminal shows code, `terminal` is counted as
+`software_development`, unless the model names that as well.
+
+Two limits of the remote model are known:
+
+- Source code that a terminal merely displays counts as `software_development`
+  too. Printing a script with `cat` is enough; nobody has to be working on it.
+- A game that is embedded in a web page, with text around it, can be counted as
+  `web_browsing` instead of `gaming`.
+
+The two models do not draw the line between `terminal` and
+`software_development` in the same place. The local one compares the look of the
+screen with fixed descriptions, and still tends to call coding in a terminal
+`terminal`. If it stands in for the remote model, its answers count that way.
 
 Expect mistakes. Nobody trained the local model on screens: it knows what its authors
 found on the web. It sees only the middle of a wide screen, reduced to 224
@@ -361,10 +388,16 @@ start, that there is nothing to fall back to. Then try it and restart the camera
 ```console
 $ sudo snoopy-camera activity-test --remote screenshot.png
 claude-haiku-5-5 at api.anthropic.com, pictures of at most 1280x720
-screenshot.png: web_browsing (2.1s, sent as 1280x720, 1869 input and 12 output tokens)
+screenshot.png: web_browsing (2.1s, sent as 1280x720, 2122 input and 29 output tokens)
+  layout=single terminal_shows_code=false model=[web_browsing] -> web_browsing
 ```
 
-(The figures are an example.) It uses the settings in `/etc/snoopy/camera.conf`
+(The figures are an example.) Two activities look like
+`software_development + gaming`, the more prominent one first. The second line has
+what the model said it [sees](#activity-classification), its own names for the
+activities (`coding` is `software_development`, and `shell_commands` is
+`terminal`), and what the camera made of that. Only this command shows it; the
+service never logs it. It uses the settings in `/etc/snoopy/camera.conf`
 (`--config` names another file); those in the environment take precedence. If
 something is wrong, it shows what the server said, which the service's log does
 not. While the camera runs, its log names the host that gets the pictures:
@@ -378,7 +411,7 @@ not. While the camera runs, its log names the host that gets the pictures:
 | `SNOOPY_CAMERA_ACTIVITY_REMOTE_MODEL` | The model. It has to accept pictures, structured outputs, effort `low` and thinking turned off: Claude Haiku 5.5 does, larger current models do not |
 | `SNOOPY_CAMERA_ACTIVITY_REMOTE_SIZE` | The whole screen is scaled down to fit into this, and never up |
 | `SNOOPY_CAMERA_ACTIVITY_REMOTE_TIMEOUT` | How long to wait. Samples that are due meanwhile are skipped |
-| `SNOOPY_CAMERA_ACTIVITY_REMOTE_CONFIDENCE` | If set, the model has to say how confident it is, and below this (0-1) the screen counts as `unknown`. Otherwise its own `unknown` is trusted |
+| `SNOOPY_CAMERA_ACTIVITY_REMOTE_CONFIDENCE` | If set, the model has to say how confident it is, and below this (0-1) the screen counts as `unknown`. It is one number for the whole answer, so two activities are both kept or both dropped. Otherwise its own `unknown` is trusted |
 
 #### With your own gateway
 
@@ -402,7 +435,7 @@ that does not recognise the name of the model, for example an alias of your own,
 may drop these settings without an error. The answers are then slower and cost
 more, and one that thinks for too long is cut short and not used (`invalid` in
 the [metrics](telemetry.md#camera)). `activity-test --remote` shows it: expect
-about a dozen output tokens and an answer in about two seconds. If there are many
+29 to 42 output tokens and an answer in about two seconds. If there are many
 more, change the model's configuration in the gateway, so that it knows what the
 model supports (in LiteLLM, for example, adaptive thinking).
 
@@ -422,7 +455,7 @@ failed, the picture is [sent again](#when-it-fails).
 #### When it fails
 
 There is one attempt for each sample. If there is no answer in time, or an
-error, a refusal or anything but one of the activities, the local model answers
+error, a refusal or anything but one or two of the activities, the local model answers
 instead. That is only for now: if the screen then stays the same, the remote
 model is asked again at a later sample, at least about 15 seconds after the last
 request, until it has answered once. An `unknown` from the remote model is an
@@ -443,31 +476,33 @@ Claude Haiku 5.5 costs 0.10 US dollars for a million input tokens and 0.50 for
 a million output tokens
 ([prices](https://platform.claude.com/docs/en/about-claude/pricing), December
 2026). These are list prices: a gateway or another provider may charge something
-else. In a first trial, a request with a picture of 1280x720 was 1869 input and
-12 output tokens. 1196 of them are the picture, which counts as one token for each
-28 by 28 pixels, rounded up; the other 673 are the text.
+else. A request with a picture of 1280x720 was measured at 2122 input tokens and
+29 to 42 output tokens. In version 0.8.0 it was 1869 and 12, so a request now
+costs about a fifth more. 1196 of the input tokens are the picture, which counts
+as one token for each 28 by 28 pixels, rounded up; the rest is the text.
 
 > cost per hour = requests per hour × (input tokens × 0.10 + output tokens × 0.50) / 1,000,000
 
 If the screen changes all the time, there are at most 720 requests an hour at the
-default interval of 5 s, and 240 at 15 s. Estimates at list prices; the two
-smaller sizes are calculated, not measured:
+default interval of 5 s, and 240 at 15 s. At list prices and with 42 output
+tokens (the two smaller sizes are calculated, not measured):
 
 | Size | Input tokens | For a request | At most for an hour, at `5s` | At `15s` |
 | --- | --- | --- | --- | --- |
-| `1280x720` | 1869 | $0.00019 | $0.14 | $0.05 |
-| `640x360` | 972 | $0.00010 | $0.07 | $0.02 |
-| `320x180` | 757 | $0.00008 | $0.06 | $0.02 |
+| `1280x720` | 2122 | $0.00023 | $0.17 | $0.06 |
+| `640x360` | 1225 | $0.00014 | $0.10 | $0.03 |
+| `320x180` | 1010 | $0.00012 | $0.09 | $0.03 |
 
-At `1280x720`, that is at most $3.33 for 24 hours at `5s`, and $1.11 at `15s`.
+At `1280x720`, that is at most $4.03 for 24 hours at `5s`, and $1.34 at `15s`.
 
 `activity-test --remote` shows the real number of tokens, and
 `snoopy.camera.activity.remote.tokens` counts them. A longer
 `SNOOPY_CAMERA_ACTIVITY_INTERVAL` costs less in proportion. Set a spending limit
 for the key where you get it: the camera has none.
 
-How many screens it gets right at each size has not been measured yet. To do so
-with your own labelled screenshots, see `TestEvaluateRemote` in the source.
+It has been tried with only a dozen pictures, all at `1280x720`. How many screens
+it gets right at each size has not been measured yet. To do so with your own
+labelled screenshots, see `TestEvaluateRemote` in the source.
 
 ### The model
 

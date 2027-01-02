@@ -122,7 +122,7 @@ var tools = func() map[string]tool {
 		{"get_frame", "Look at a saved frame",
 			"Get the picture of the screen (JPEG) from a time: the newest saved frame that is not after it. The answer has the real time of the frame.", false},
 		{"classify_frame", "Classify a saved frame",
-			"Have that computer's own model say what the screen was being used for at a time, from the same frame that get_frame returns: gaming, terminal, web_browsing, software_development, office_productivity, video_playback, messaging, desktop, or unknown if it is not sure. It is a rough guess and not saved. " +
+			"Have that computer's own model say what the screen was being used for at a time, from the same frame that get_frame returns: gaming, terminal, web_browsing, software_development, office_productivity, video_playback, messaging, desktop, or unknown if it is not sure. \"activities\" has two if two windows split the screen. It is a rough guess and not saved. " +
 				"Depending on how that computer is set up, the frame is sent to a remote model, which costs money, and only a few a minute are allowed. If you can see pictures, prefer get_frame.", true},
 		{"get_video", "Get a link to saved video",
 			fmt.Sprintf("Cut the video of a span out of what was saved. The answer has an address to download it from (MP4, H.264, no sound), which works for %s without signing in and only for this video, and its size in bytes. "+

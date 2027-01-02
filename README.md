@@ -153,9 +153,9 @@ systemctl --user enable --now snoopy.service
 snoopy -version
 ```
 
-### Upgrading to 0.9.0
+### Upgrading to the release after 0.9.0
 
-Nothing has to change in a configuration that works with 0.8.0. New are:
+Nothing has to change in a configuration that works with 0.9.0. New are:
 
 - **If activity classification is on, the camera now also saves each picture that
   it classifies**, as a JPEG in `/var/lib/snoopy-camera/frames`, for 30 days like
@@ -169,6 +169,27 @@ Nothing has to change in a configuration that works with 0.8.0. New are:
   HTTP and for AI assistants over MCP, on the camera and for all cameras on
   [the hub](docs/hub.md#the-past-of-all-screens-mcp). It is off until you set its
   tokens.
+
+### Upgrading to 0.9.0
+
+Nothing has to change in the configuration. What is new concerns only the
+camera's optional
+[activity classification](docs/camera.md#activity-classification) with a remote
+model (`SNOOPY_CAMERA_ACTIVITY=remote`):
+
+- It can name two activities when two windows split the screen. Each then adds
+  0.5 to `snoopy.camera.activity.classifications`, so its values can be
+  fractions. The metric is now a floating-point counter with the same name, unit
+  and attributes. Sums and shares stay right; a panel that assumes whole numbers
+  may not.
+- Code in a terminal, in an editor, a diff or a coding assistant, now counts as
+  `software_development`, and `terminal` is everything else there. Expect the
+  first to rise and the second to fall at the upgrade. The local model has not
+  changed, and still tends to call both `terminal`.
+- A request costs about a fifth more
+  ([figures](docs/camera.md#what-it-costs)).
+
+The model that `fetch-model` or `import-model` installed stays valid.
 
 ### Upgrading to 0.8.0
 

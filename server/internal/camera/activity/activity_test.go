@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"hash/crc32"
 	"image"
 	"image/color"
@@ -173,6 +174,16 @@ func TestLoadModel(t *testing.T) {
 	}
 	if _, err := LoadModel(dir); err == nil || !strings.Contains(err.Error(), "SHA-256") {
 		t.Errorf("changed encoder: %v", err)
+	}
+}
+
+// The descriptions of version 0.8.0. Another checksum makes every model that is
+// installed useless until its administrator prepares it again, so it must not
+// change by accident, for example with the remote model's prompt.
+func TestInstalledModelsStayValid(t *testing.T) {
+	const since080 = "4a282baba5a94095bcc99601c95d1b34009e4becf3e291b55f30c89464df93b6"
+	if got := PromptsSHA256(); got != since080 {
+		t.Errorf("Prompts or Activities changed (%s): every model has to be fetched or imported again. If that is meant, say so in the upgrade notes and change this test", got)
 	}
 }
 
@@ -440,8 +451,10 @@ func (c fakeClassifier) Classify(_ context.Context, f Frame) (Result, error) { r
 func (fakeClassifier) Close() error                                          { return nil }
 
 type recorded struct {
-	mu   sync.Mutex
-	seen map[string]int
+	mu    sync.Mutex
+	seen  map[string]int
+	total float64 // of the shares
+	kept  []Source
 }
 
 func (m *recorded) add(s string) {
@@ -452,7 +465,21 @@ func (m *recorded) add(s string) {
 	}
 	m.seen[s]++
 }
-func (m *recorded) Classified(a Activity, _ Source)    { m.add(string(a)) }
+func (m *recorded) Classified(a Activity, s Source, share float64) {
+	if share == 1 {
+		m.add(string(a))
+	} else {
+		m.add(fmt.Sprintf("%v %s %s", share, s, a))
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.total += share
+}
+func (m *recorded) keep(_ Frame, s Source) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.kept = append(m.kept, s)
+}
 func (m *recorded) Inferred(_ Source, d time.Duration) { m.add("inferred " + d.String()) }
 func (m *recorded) Skipped(s Skip)                     { m.add("skipped " + string(s)) }
 func (m *recorded) expect(t *testing.T, when string, want map[string]int) {

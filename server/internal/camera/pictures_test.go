@@ -24,9 +24,14 @@ import (
 )
 
 // TestKeepsWhatWasClassified: the picture that the remote model saw is saved,
-// and nothing about the answer.
+// once however many activities it shows, and nothing about the answer.
 func TestKeepsWhatWasClassified(t *testing.T) {
-	s := remotetest.New(t, remotetest.Activity("gaming"))
+	t.Run("one activity", func(t *testing.T) { keepsWhatWasClassified(t, "gaming") })
+	t.Run("two activities", func(t *testing.T) { keepsWhatWasClassified(t, "coding", "gaming") })
+}
+
+func keepsWhatWasClassified(t *testing.T, activities ...string) {
+	s := remotetest.New(t, remotetest.Activity(activities...))
 	in, rec := watched(t)
 	cfg := testConfig(t)
 	cfg.Activity, cfg.ActivityModel, cfg.ActivityInterval = ActivityRemote, t.TempDir(), 10*time.Millisecond
@@ -63,7 +68,7 @@ func TestKeepsWhatWasClassified(t *testing.T) {
 		t.Errorf("not the picture that was sent: %d and %d bytes, %v", len(b), len(sent), err)
 	}
 	host, _ := os.Hostname()
-	if !bytes.Contains(b, []byte("user=alex service.instance.id="+host)) || !bytes.Contains(b, []byte("snoopy-camera 1.2")) || bytes.Contains(b, []byte("gaming")) {
+	if !bytes.Contains(b, []byte("user=alex service.instance.id="+host)) || !bytes.Contains(b, []byte("snoopy-camera 1.2")) || bytes.Contains(b, []byte("gaming")) || bytes.Contains(b, []byte("software_development")) {
 		t.Error("EXIF data")
 	}
 	if bytes.Contains(sent, []byte("alex")) {

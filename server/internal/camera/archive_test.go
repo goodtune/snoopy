@@ -236,7 +236,7 @@ func TestNoArchiveWithoutAToken(t *testing.T) {
 }
 
 func TestArchiveOverHTTP(t *testing.T) {
-	c := newOnDemand(2)
+	c := newOnDemand(3)
 	base, rec, start := archiveCamera(t, testToken, c)
 	get := func(p string) (*http.Response, []byte) {
 		t.Helper()
@@ -291,6 +291,10 @@ func TestArchiveOverHTTP(t *testing.T) {
 	if r, b := get("/archive/classification" + at); string(b) != `{"user":"alex","time":"2027-03-05T16:00:05Z","activities":["gaming"],"source":"local"}`+"\n" {
 		t.Errorf("classification: %s %s", r.Status, b)
 	}
+	c.models.Store(&models{remote: oneAnswer{r: activity.Result{Activity: activity.SoftwareDevelopment, Second: activity.Gaming, Source: activity.Remote, Inference: 1}}})
+	if r, b := get("/archive/classification" + at); string(b) != `{"user":"alex","time":"2027-03-05T16:00:05Z","activities":["software_development","gaming"],"source":"remote"}`+"\n" {
+		t.Errorf("split screen: %s %s", r.Status, b)
+	}
 	c.models.Store(&models{remote: oneAnswer{err: errors.New("no answer")}})
 	if r, b := get("/archive/classification" + at); r.StatusCode != http.StatusBadGateway {
 		t.Errorf("no answer: %s %s", r.Status, b)
@@ -307,7 +311,7 @@ func TestArchiveOverHTTP(t *testing.T) {
 	if len(lines) != 1 {
 		t.Errorf("log: %+v", rec.Logs("archive:"))
 	}
-	for _, secret := range []string{"gaming", testToken, "alex", "127.0.0.1"} {
+	for _, secret := range []string{"gaming", "software_development", testToken, "alex", "127.0.0.1"} {
 		for _, l := range rec.Logs("archive:") {
 			if strings.Contains(l.Body, secret) {
 				t.Errorf("%q is in the log that leaves the computer: %s", secret, l.Body)

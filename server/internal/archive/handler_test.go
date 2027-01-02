@@ -47,7 +47,7 @@ func TestAnswers(t *testing.T) {
 		"/archive/frames?limit=9&" + span:                 `{"frames":[{"id":"20270305T160211.250Z_alex","user":"alex","time":"2027-03-05T16:02:11.25Z","bytes":22}],"next":"2027-03-05T16:02:20.25Z"}`,
 		"/archive/frame?at=2027-03-05T17:03:00%2B01:00":   archivetest.JPEG,
 		"/archive/frame?at=2027-03-05T17:03:00+01:00":     archivetest.JPEG, // not escaped
-		"/archive/classification?at=2027-03-05T16:03:00Z": `{"user":"alex","time":"2027-03-05T16:02:11.25Z","activities":["gaming"],"source":"local"}`,
+		"/archive/classification?at=2027-03-05T16:03:00Z": `{"user":"alex","time":"2027-03-05T16:02:11.25Z","activities":["software_development","gaming"],"source":"remote"}`,
 		"/archive/video?" + span:                          archivetest.Video,
 	} {
 		r, body := get("GET", path)

@@ -75,7 +75,7 @@ type Frames struct {
 type Classification struct {
 	User string    `json:"user"`
 	Time time.Time `json:"time"` // of the picture
-	// Activities is a list because a screen can be shared by several.
+	// Activities has one, or two that share the screen, in the model's order.
 	Activities []string `json:"activities"`
 	Source     string   `json:"source"` // where the model ran: local or remote
 }

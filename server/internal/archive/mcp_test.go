@@ -116,7 +116,7 @@ func TestCallTools(t *testing.T) {
 		{"list_segments", anHour, `{"segments":[{"id":"2027-03-05_16-02-11_alex","user":"alex","start":"2027-03-05T16:02:11.25Z","end":"2027-03-05T16:03:11.25Z","bytes":5}]}`, 0},
 		{"list_frames", with(anHour, "limit", 9), `{"frames":[{"id":"20270305T160211.250Z_alex","user":"alex","time":"2027-03-05T16:02:11.25Z","bytes":22}],"next":"2027-03-05T16:02:20.25Z"}`, 0},
 		{"get_frame", aTime, `{"id":"20270305T160211.250Z_alex","user":"alex","time":"2027-03-05T16:02:11.25Z","bytes":22}`, 1},
-		{"classify_frame", aTime, `{"user":"alex","time":"2027-03-05T16:02:11.25Z","activities":["gaming"],"source":"local"}`, 0},
+		{"classify_frame", aTime, `{"user":"alex","time":"2027-03-05T16:02:11.25Z","activities":["software_development","gaming"],"source":"remote"}`, 0},
 	} {
 		r := call(t, c, x.tool, x.args)
 		if r.IsError || textOf(r) != x.want || len(r.Content) != 1+x.more {

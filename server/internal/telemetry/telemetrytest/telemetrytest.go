@@ -97,6 +97,10 @@ func (r *Recorder) Value(name string, attrs ...attribute.KeyValue) (v float64, o
 				for _, p := range d.DataPoints {
 					add(p.Attributes, float64(p.Value))
 				}
+			case metricdata.Sum[float64]:
+				for _, p := range d.DataPoints {
+					add(p.Attributes, p.Value)
+				}
 			case metricdata.Gauge[int64]:
 				for _, p := range d.DataPoints {
 					add(p.Attributes, float64(p.Value))

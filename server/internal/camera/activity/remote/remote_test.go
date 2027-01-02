@@ -102,9 +102,12 @@ func TestRequest(t *testing.T) {
 		"model": "claude-haiku-5-5", "max_tokens": 256,
 		"thinking": {"type": "disabled"},
 		"output_config": {"effort": "low", "format": {"type": "json_schema", "schema": {
-			"type": "object", "additionalProperties": false, "required": ["activity"],
-			"properties": {"activity": {"type": "string", "enum": ["gaming", "terminal", "web_browsing", "software_development",
-				"office_productivity", "video_playback", "messaging", "desktop", "unknown"]}}}}},
+			"type": "object", "additionalProperties": false, "required": ["layout", "terminal_shows_code", "activities"],
+			"properties": {
+				"layout": {"type": "string", "enum": ["single", "overlapping", "side_by_side"]},
+				"terminal_shows_code": {"type": "boolean"},
+				"activities": {"type": "array", "minItems": 1, "items": {"type": "string", "enum": ["coding", "shell_commands", "gaming",
+					"web_browsing", "office_productivity", "video_playback", "messaging", "desktop", "unknown"]}}}}}},
 		"messages": [{"role": "user", "content": [
 			{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "..."}},
 			{"type": "text", "text": "What is this screen being used for?"}]}]
@@ -117,22 +120,49 @@ func TestRequest(t *testing.T) {
 		t.Errorf("request:\n%v\nwant:\n%v", got.Body, want)
 	}
 	text := system[0].(map[string]any)["text"].(string)
-	for _, a := range append(activity.Activities[:], activity.Unknown) {
-		if descriptions[a] == "" || strings.Count(text, "- "+string(a)+": ") != 1 {
-			t.Errorf("the system prompt does not describe %s", a)
+	for _, l := range labels {
+		if l.meaning == "" || strings.Count(text, "- "+l.name+": ") != 1 {
+			t.Errorf("the system prompt does not describe %s", l.name)
 		}
 	}
-	if len(system) != 1 || len(descriptions) != len(activity.Activities)+1 {
+	if len(system) != 1 {
 		t.Errorf("system prompt: %v", system)
+	}
+	// The model writes the properties in the order of the schema. What it sees
+	// has to come before what it makes of that.
+	last := -1
+	for _, name := range []string{"layout", "terminal_shows_code", "activities"} {
+		at := bytes.Index(got.Raw, []byte(`"`+name+`":{`))
+		if at <= last {
+			t.Errorf("%s is not in its place in the schema", name)
+		}
+		last = at
+	}
+}
+
+// Every activity has one name for the model.
+func TestLabels(t *testing.T) {
+	names, activities := map[string]bool{}, map[activity.Activity]bool{}
+	for _, l := range labels {
+		names[l.name], activities[l.activity] = true, true
+	}
+	for _, a := range append(activity.Activities[:], activity.Unknown) {
+		if !activities[a] {
+			t.Errorf("the model cannot answer %s", a)
+		}
+	}
+	if n := len(activity.Activities) + 1; len(labels) != n || len(names) != n {
+		t.Errorf("%d labels with %d names, want %d", len(labels), len(names), n)
 	}
 }
 
 func TestAnswers(t *testing.T) {
 	s := remotetest.New(t, nil)
-	for _, a := range append(activity.Activities[:], activity.Unknown) {
-		s.Set(remotetest.Activity(string(a)))
+	for _, l := range labels {
+		a := l.activity
+		s.Set(remotetest.Activity(l.name))
 		r, x, err := ask(t, config(s.URL))
-		if err != nil || r.Activity != a {
+		if err != nil || r.Activity != a || r.Second != "" {
 			t.Errorf("%s: %+v, %v", a, r, err)
 		}
 		if want := (Exchange{OK, 200, 1500, 12, image.Pt(640, 360)}); x != want {
@@ -147,24 +177,78 @@ func TestAnswers(t *testing.T) {
 	}
 }
 
+// The activities have to agree with what the model said that it sees.
+func TestWhatCounts(t *testing.T) {
+	s := remotetest.New(t, nil)
+	for _, c := range []struct {
+		layout string
+		code   bool
+		answer []string
+		want   string // "" if the answer is of no use
+	}{
+		{"side_by_side", true, []string{"coding", "gaming"}, "software_development + gaming"},
+		{"side_by_side", false, []string{"gaming", "coding"}, "gaming + software_development"},
+		// Unknown and repeated names.
+		{"side_by_side", false, []string{"gaming", "unknown"}, "gaming"},
+		{"side_by_side", false, []string{"unknown", "gaming"}, "gaming"},
+		{"side_by_side", false, []string{"unknown", "unknown"}, "unknown"},
+		{"side_by_side", false, []string{"shell_commands", "shell_commands"}, "terminal"},
+		{"side_by_side", false, []string{"gaming"}, "gaming"},
+		// Only windows side by side can have two; otherwise the first counts.
+		{"overlapping", false, []string{"gaming", "shell_commands"}, "gaming"},
+		{"overlapping", true, []string{"gaming", "shell_commands"}, "gaming"},
+		{"overlapping", false, []string{"unknown", "gaming"}, "unknown"},
+		{"single", false, []string{"web_browsing", "gaming"}, "web_browsing"},
+		// Code in a terminal is never just a terminal.
+		{"single", true, []string{"shell_commands"}, "software_development"},
+		{"single", false, []string{"shell_commands"}, "terminal"},
+		{"side_by_side", true, []string{"shell_commands", "gaming"}, "software_development + gaming"},
+		{"side_by_side", true, []string{"gaming", "shell_commands"}, "gaming + software_development"},
+		{"side_by_side", true, []string{"shell_commands", "shell_commands"}, "software_development"},
+		{"side_by_side", true, []string{"coding", "shell_commands"}, "software_development + terminal"},
+		{"single", true, []string{"gaming"}, "gaming"},
+		// Of no use.
+		{"side_by_side", false, []string{"gaming", "shell_commands", "messaging"}, ""},
+		{"side_by_side", false, []string{"shell_commands", "shell_commands", "shell_commands"}, ""},
+		{"side_by_side", false, []string{"gaming", "sleeping"}, ""},
+		{"overlapping", false, []string{"gaming", "sleeping"}, ""},
+		{"side_by_side", false, []string{"sleeping", "sleeping"}, ""},
+		{"single", false, []string{"terminal"}, ""}, // our name, not the model's
+		{"single", false, []string{}, ""},
+		{"single", false, nil, ""},
+		{"tiled", false, []string{"gaming"}, ""},
+		{"", false, []string{"gaming"}, ""},
+	} {
+		s.Set(remotetest.Answer(c.layout, c.code, c.answer...))
+		r, x, err := ask(t, config(s.URL))
+		if r.Names() != c.want || (err != nil) != (c.want == "") || (x.Outcome == Invalid) != (c.want == "") {
+			t.Errorf("%s, %v, %q: %q, %v, %s; want %q", c.layout, c.code, c.answer, r.Names(), err, x.Outcome, c.want)
+		}
+	}
+}
+
 func TestConfidence(t *testing.T) {
 	s := remotetest.New(t, nil)
 	c, floor := config(s.URL), 0.6
 	c.Confidence = &floor
-	for answer, want := range map[string]activity.Activity{
-		`{"activity":"gaming","confidence":0.6}`:  activity.Gaming,
-		`{"activity":"gaming","confidence":0.59}`: activity.Unknown,
-		`{"activity":"gaming","confidence":1.5}`:  "",
-		`{"activity":"gaming"}`:                   "",
+	for rest, want := range map[string]string{
+		`["gaming"],"confidence":0.6}`:  "gaming",
+		`["gaming"],"confidence":0.59}`: "unknown",
+		`["gaming"],"confidence":1.5}`:  "",
+		`["gaming"]}`:                   "",
+		// One confidence, for the whole answer.
+		`["gaming","shell_commands"],"confidence":0.6}`:  "gaming + terminal",
+		`["gaming","shell_commands"],"confidence":0.59}`: "unknown",
 	} {
+		answer := `{"layout":"side_by_side","terminal_shows_code":false,"activities":` + rest
 		s.Set(remotetest.Message(answer, "end_turn"))
 		r, _, err := ask(t, c)
-		if r.Activity != want || (err != nil) != (want == "") {
+		if r.Names() != want || (err != nil) != (want == "") {
 			t.Errorf("%s: %+v, %v", answer, r, err)
 		}
 	}
-	body, _ := json.Marshal(s.Requests()[0].Body)
-	if !strings.Contains(string(body), `"required":["activity","confidence"]`) || !strings.Contains(string(body), "from 0 to 1") {
+	body := s.Requests()[0].Raw
+	if !strings.Contains(string(body), `"activities","confidence"]`) || !strings.Contains(string(body), "from 0 to 1") {
 		t.Errorf("the confidence is not asked for: %s", body)
 	}
 }
@@ -172,7 +256,7 @@ func TestConfidence(t *testing.T) {
 func TestFailures(t *testing.T) {
 	elsewhere := remotetest.New(t, remotetest.Activity("gaming"))
 	s := remotetest.New(t, nil)
-	good := `{"activity":"gaming"}`
+	good := `{"layout":"single","terminal_shows_code":false,"activities":["gaming"]}`
 	for name, c := range map[string]struct {
 		reply  http.HandlerFunc
 		want   Outcome
@@ -185,9 +269,13 @@ func TestFailures(t *testing.T) {
 		"schema":           {remotetest.Message(good, "schema_enforcement_failed"), Invalid, 200, 1500, "did not finish"},
 		"another stop":     {remotetest.Message(good, "something_new"), Invalid, 200, 1500, "did not finish"},
 		"no stop":          {remotetest.Message(good, ""), Invalid, 200, 1500, "did not finish"},
-		"another activity": {remotetest.Activity("sleeping"), Invalid, 200, 1500, "not one of"},
-		"not JSON":         {remotetest.Message("gaming", "end_turn"), Invalid, 200, 1500, "not one of"},
-		"empty":            {remotetest.Message("", "end_turn"), Invalid, 200, 1500, "not one of"},
+		"another activity": {remotetest.Activity("sleeping"), Invalid, 200, 1500, "not one or two of"},
+		"one name":         {remotetest.Message(`{"layout":"single","terminal_shows_code":false,"activities":"gaming"}`, "end_turn"), Invalid, 200, 1500, "not one or two of"},
+		"the old shape":    {remotetest.Message(`{"activity":"gaming"}`, "end_turn"), Invalid, 200, 1500, "not one or two of"},
+		"no layout":        {remotetest.Message(`{"terminal_shows_code":false,"activities":["gaming"]}`, "end_turn"), Invalid, 200, 1500, "not one or two of"},
+		"no word on code":  {remotetest.Message(`{"layout":"single","activities":["gaming"]}`, "end_turn"), Invalid, 200, 1500, "not one or two of"},
+		"not JSON":         {remotetest.Message("gaming", "end_turn"), Invalid, 200, 1500, "not one or two of"},
+		"empty":            {remotetest.Message("", "end_turn"), Invalid, 200, 1500, "not one or two of"},
 		"malformed": {func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"content": [`))

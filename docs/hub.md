@@ -243,7 +243,7 @@ An MCP client must trust the hub's certificate, which most do not if it is
 | `list_segments` | `from`, `to`, `camera?`, `user?` | Saved video, for each desktop: when it was in use, and by whom |
 | `list_frames` | `from`, `to`, `camera?`, `user?`, `limit?` | Saved frames, for each desktop |
 | `get_frame` | `at`, `camera`, `user?`, `within?` | A frame, as a picture |
-| `classify_frame` | `at`, `camera`, `user?`, `within?` | What that desktop's own model makes of it |
+| `classify_frame` | `at`, `camera`, `user?`, `within?` | What that desktop's own model makes of it: one activity, or two that share the screen |
 | `get_video` | `from`, `to`, `camera`, `user?`, `embed?` | An address to download the video from, for ten minutes |
 
 `camera` is an id or a name from `list_cameras`. The lists ask all desktops if it is

@@ -35,7 +35,7 @@ const Ext = ".mp4"
 const nameTime = "2006-01-02_15-04-05"
 
 // again separates the number of another file of the same user and second. It
-// cannot be part of a user's name. Before version 0.9 it was "_".
+// cannot be part of a user's name. Up to version 0.9.0 it was "_".
 const again = "~"
 
 // User returns the name of a user as it appears in file names.
