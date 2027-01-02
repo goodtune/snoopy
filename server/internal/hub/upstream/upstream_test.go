@@ -35,6 +35,17 @@ type env struct {
 	m    *Manager
 	id   string
 	stop func()
+	all  <-chan Frame // since before the first connection
+}
+
+// waiting returns once the desktop's first event, that it has no frame yet, has
+// reached every subscriber there was. That a stream is open does not say so:
+// whoever subscribes then may still get that event.
+func (e *env) waiting(t *testing.T) {
+	t.Helper()
+	if f := recv(t, e.all); f.File != WaitingImage {
+		t.Fatalf("first event = %+v", f)
+	}
 }
 
 func setup(t *testing.T, opts ...func(*Manager)) *env {
@@ -52,8 +63,10 @@ func setup(t *testing.T, opts ...func(*Manager)) *env {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
+	// Subscribers to all services get an event after those to one of them.
+	all, _ := m.SubscribeAll()
 	go func() { defer close(done); m.Follow(ctx, reg) }()
-	e := &env{fake: f, reg: reg, m: m, id: id}
+	e := &env{fake: f, reg: reg, m: m, id: id, all: all}
 	e.stop = func() { cancel(); <-done; f.Close() }
 	t.Cleanup(e.stop)
 	return e
@@ -86,7 +99,7 @@ func recv(t *testing.T, ch <-chan Frame) Frame {
 
 func TestSharedUpstreamFanOutAndCache(t *testing.T) {
 	e := setup(t)
-	waitFor(t, "upstream connection", func() bool { return e.fake.OpenStreams() == 1 })
+	e.waiting(t)
 
 	subs := make([]<-chan Frame, 5)
 	for i := range subs {
@@ -143,7 +156,7 @@ func TestSharedUpstreamFanOutAndCache(t *testing.T) {
 
 func TestCacheCap(t *testing.T) {
 	e := setup(t, func(m *Manager) { m.MaxFrameBytes = 16 })
-	waitFor(t, "upstream connection", func() bool { return e.fake.OpenStreams() == 1 })
+	e.waiting(t)
 	ch, cancel := e.m.Subscribe(e.id)
 	defer cancel()
 	e.fake.Publish("big.jpg", bytes.Repeat([]byte("x"), 17))
@@ -165,16 +178,14 @@ func TestCacheCap(t *testing.T) {
 
 func TestWaitingAndJunkEvents(t *testing.T) {
 	e := setup(t)
-	ch, cancel := e.m.Subscribe(e.id)
-	defer cancel()
 	// The fake has no frame yet: snoopy sends a bare /images/.
-	if f := recv(t, ch); f.File != WaitingImage || !f.At.IsZero() {
+	if f := recv(t, e.all); f.File != WaitingImage || !f.At.IsZero() {
 		t.Fatalf("initial frame = %+v", f)
 	}
 	e.fake.Send("/images/../../secret.jpg")
 	e.fake.Send("http://evil.example/x.jpg")
 	e.fake.Send("/images/ok.jpg?t=1")
-	if f := recv(t, ch); f.File != "ok.jpg" {
+	if f := recv(t, e.all); f.File != "ok.jpg" {
 		t.Fatalf("junk events must be ignored; got %+v", f)
 	}
 	for _, p := range e.fake.Requests() {
@@ -186,10 +197,12 @@ func TestWaitingAndJunkEvents(t *testing.T) {
 
 func TestReconnectAndOffline(t *testing.T) {
 	e := setup(t)
+	e.waiting(t)
 	ch, cancel := e.m.Subscribe(e.id)
 	defer cancel()
-	waitFor(t, "first connection", func() bool { return e.fake.Connects() == 1 })
-	recv(t, ch)
+	if n := e.fake.Connects(); n != 1 {
+		t.Fatalf("%d connections, want 1", n)
+	}
 	e.fake.DropStreams()
 	waitFor(t, "reconnect", func() bool { return e.fake.Connects() >= 2 && e.fake.OpenStreams() == 1 })
 	e.fake.Publish("after.jpg", []byte("x"))
@@ -211,6 +224,7 @@ func TestReconnectAndOffline(t *testing.T) {
 
 func TestForgetClosesSubscribers(t *testing.T) {
 	e := setup(t)
+	e.waiting(t) // or it would connect again after Forget
 	ch, _ := e.m.Subscribe(e.id)
 	e.m.Forget(e.id)
 	for range ch {
