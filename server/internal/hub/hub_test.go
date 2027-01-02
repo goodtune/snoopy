@@ -409,6 +409,22 @@ func TestRunPlainHTTPWithStaticEntryAndAuth(t *testing.T) {
 	}
 }
 
+// TestEveryChangeIsLogged: the first probe may be done before the goroutine
+// that logs the changes gets to run.
+func TestEveryChangeIsLogged(t *testing.T) {
+	logs := &syncBuf{}
+	reg := registry.New(nil, nil)
+	reg.AddStatic(mustStatic(t, "alice=192.0.2.1:8000"))
+	follow := logChanges(reg, telemetry.Logf(logs.logf))
+	reg.ReportProbe(registry.ID("alice", "192.0.2.1"), true)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); follow(ctx) }()
+	waitFor(t, func() bool { return strings.Contains(logs.String(), `"alice" (192.0.2.1) is online`) })
+	cancel()
+	<-done
+}
+
 func TestRunTLSSelfSigned(t *testing.T) {
 	dir := t.TempDir()
 	c := Config{Addr: "127.0.0.1", HTTPSPort: 0, HTTPPort: 0, ProbeInterval: time.Second, StateDir: dir}

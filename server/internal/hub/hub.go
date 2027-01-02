@@ -84,7 +84,8 @@ func Run(ctx context.Context, c Config, o Options) error {
 		wg.Add(1)
 		go func() { defer wg.Done(); f() }()
 	}
-	goRun(func() { logChanges(ctx, reg, log) })
+	follow := logChanges(reg, log) // before anything can change
+	goRun(func() { follow(ctx) })
 	goRun(func() { prober.Run(ctx) })
 	goRun(func() { frames.Follow(ctx, reg) })
 	goRun(func() {
@@ -291,11 +292,17 @@ func RedirectHandler(httpsPort int) http.Handler {
 	})
 }
 
-// logChanges logs services appearing, disappearing and changing state.
-func logChanges(ctx context.Context, reg *registry.Registry, log *slog.Logger) {
-	for ctx.Err() == nil {
-		ch, cancel := reg.Subscribe(1024)
-		logFrom(ctx, ch, log)
+// logChanges returns a function that logs services appearing, disappearing and
+// changing state until its context is done: every change from now on, also
+// those from before it is called.
+func logChanges(reg *registry.Registry, log *slog.Logger) func(context.Context) {
+	ch, cancel := reg.Subscribe(1024)
+	return func(ctx context.Context) {
+		for ctx.Err() == nil {
+			logFrom(ctx, ch, log)
+			cancel()
+			ch, cancel = reg.Subscribe(1024)
+		}
 		cancel()
 	}
 }
