@@ -41,7 +41,7 @@ const (
 )
 
 const (
-	maxTokens   = 256 // the answer needs about 20, or 30 with two activities
+	maxTokens   = 256 // the answer needs about 30
 	jpegQuality = 85
 )
 
@@ -185,8 +185,8 @@ func (c *Classifier) params(picture []byte) anthropic.MessageNewParams {
 	return anthropic.MessageNewParams{
 		Model:     c.cfg.Model,
 		MaxTokens: maxTokens,
-		// Without cache_control: this is about 400 tokens, Claude Haiku 5.5
-		// caches 512 or more, and every picture is new.
+		// Without cache_control: this is less than 512 tokens, Claude Haiku 5.5
+		// caches no less, and every picture is new.
 		System: []anthropic.TextBlockParam{{Text: systemPrompt}},
 		Messages: []anthropic.MessageParam{anthropic.NewUserMessage(
 			anthropic.NewImageBlockBase64(string(anthropic.Base64ImageSourceMediaTypeImageJPEG), base64.StdEncoding.EncodeToString(picture)),
@@ -255,6 +255,14 @@ func (c *Classifier) ask(ctx context.Context, picture []byte) (activity.Result, 
 	return r, x, nil
 }
 
+// answer is what the model writes.
+type answer struct {
+	Layout            string   `json:"layout"`
+	TerminalShowsCode *bool    `json:"terminal_shows_code"`
+	Activities        []string `json:"activities"`
+	Confidence        *float64 `json:"confidence"`
+}
+
 // parse reads the answer from the last text in m. With a floor, the model's
 // confidence is in the whole answer: below it, both activities are dropped.
 func parse(m *anthropic.Message, floor *float64) (activity.Result, bool) {
@@ -264,14 +272,11 @@ func parse(m *anthropic.Message, floor *float64) (activity.Result, bool) {
 			text = t.Text
 		}
 	}
-	var a struct {
-		Activities []activity.Activity `json:"activities"`
-		Confidence *float64            `json:"confidence"`
-	}
+	var a answer
 	if json.Unmarshal([]byte(text), &a) != nil {
 		return activity.Result{}, false
 	}
-	r, ok := result(a.Activities)
+	r, ok := a.result()
 	if !ok {
 		return activity.Result{}, false
 	}
@@ -287,28 +292,45 @@ func parse(m *anthropic.Message, floor *float64) (activity.Result, bool) {
 	return r, true
 }
 
-// result checks the activities that the model named. Unknown next to another
-// one adds nothing, so that only the other one counts. A name given twice, as
-// for two terminals side by side, is one activity.
-func result(names []activity.Activity) (activity.Result, bool) {
-	if len(names) == 0 || len(names) > maxAnswers {
+// result checks the answer, and makes the activities agree with what the model
+// said it sees:
+//
+//   - Unless the windows are side by side, only the first activity counts.
+//   - A name given twice, as for two terminals, is one activity. Unknown next to
+//     another one adds nothing, so that only the other one counts.
+//   - A terminal that shows code is software development, unless that is the
+//     other activity already.
+func (a answer) result() (activity.Result, bool) {
+	if a.TerminalShowsCode == nil || len(a.Activities) == 0 || len(a.Activities) > maxAnswers ||
+		a.Layout != single && a.Layout != overlapping && a.Layout != sideBySide {
 		return activity.Result{}, false
 	}
-	for _, a := range names {
-		if a != activity.Unknown && !slices.Contains(activity.Activities[:], a) {
+	var found []activity.Activity
+	for _, name := range a.Activities {
+		i := slices.IndexFunc(labels, func(l label) bool { return l.name == name })
+		if i < 0 {
 			return activity.Result{}, false
 		}
+		found = append(found, labels[i].activity)
 	}
-	if len(names) == 1 || names[0] == names[1] {
-		return activity.Result{Activity: names[0]}, true
+	if a.Layout != sideBySide {
+		found = found[:1]
 	}
-	switch activity.Unknown {
-	case names[0]:
-		return activity.Result{Activity: names[1]}, true
-	case names[1]:
-		return activity.Result{Activity: names[0]}, true
+	r := activity.Result{Activity: found[0]}
+	if len(found) == 2 && found[1] != found[0] && found[1] != activity.Unknown {
+		if r.Second = found[1]; r.Activity == activity.Unknown {
+			r.Activity, r.Second = r.Second, ""
+		}
 	}
-	return activity.Result{Activity: names[0], Second: names[1]}, true
+	if *a.TerminalShowsCode && r.Activity != activity.SoftwareDevelopment && r.Second != activity.SoftwareDevelopment {
+		switch activity.Terminal {
+		case r.Activity:
+			r.Activity = activity.SoftwareDevelopment
+		case r.Second:
+			r.Second = activity.SoftwareDevelopment
+		}
+	}
+	return r, true
 }
 
 func status(code int) string {

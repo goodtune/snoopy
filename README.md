@@ -161,10 +161,12 @@ model (`SNOOPY_CAMERA_ACTIVITY=remote`):
   fractions. The metric is now a floating-point counter with the same name, unit
   and attributes. Sums and shares stay right; a panel that assumes whole numbers
   may not.
-- Coding in a terminal, with an editor or a coding assistant, now counts as
+- Code in a terminal, in an editor, a diff or a coding assistant, now counts as
   `software_development`, and `terminal` is everything else there. Expect the
   first to rise and the second to fall at the upgrade. The local model has not
   changed, and still tends to call both `terminal`.
+- A request costs roughly 15% more
+  ([estimates](docs/camera.md#what-it-costs)).
 
 The model that `fetch-model` or `import-model` installed stays valid.
 

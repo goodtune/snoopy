@@ -93,6 +93,8 @@ go vet -tags onnx ./... && go test -race -tags onnx ./internal/camera/... ./cmd/
 golangci-lint run --build-tags onnx ./internal/camera/... ./cmd/snoopy-camera
 # Sends the pictures in DIR/<activity>/ to the remote model at three sizes (about $0.03 for 100):
 SNOOPY_TEST_ACTIVITY_IMAGES=DIR SNOOPY_TEST_ACTIVITY_REMOTE_KEY=... go test -run EvaluateRemote -timeout 1h -v ./internal/camera/activity/remote
+# Synthetic pictures for that (needs Playwright; do not commit them):
+node internal/camera/activity/remote/testdata/screens/render.js DIR
 # With the files of the supported model (model.onnx, tokenizer.json):
 SNOOPY_TEST_ACTIVITY_FILES=DIR go test -tags onnx -run SupportedModel -v ./internal/camera/activity/modeldir
 # With a model directory, and pictures sorted into one directory per activity:
@@ -299,7 +301,12 @@ CI mirrors these commands; keep them passing locally before pushing.
   - The remote model's descriptions (`remote/prompt.go`) are not the local
     one's `Prompts`, so they can change without the next point. Keep the table in
     `docs/camera.md` in line with them, and the prompt short: each picture pays
-    for it.
+    for it. The model answers without thinking and goes by the look of things,
+    so let it write down what it sees in a field of its own, before the
+    activities (the order of the schema counts), and enforce the rest in
+    `answer.result`. Try a change with the real model before a release;
+    `remote/testdata/screens/render.js` makes synthetic pictures for that, which
+    prove less than real screenshots.
   - Changing `Prompts` or `Activities` makes every administrator run
     `fetch-model` or `import-model` again: `LoadModel` refuses a directory made
     with others (`PromptsSHA256`, pinned by `TestInstalledModelsStayValid`). Mention it in the release. Choose prompts and

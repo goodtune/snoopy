@@ -33,7 +33,8 @@ const (
 // label is one of them; the table says how often it named two.
 //
 //   - SNOOPY_TEST_ACTIVITY_IMAGES: a directory for each activity, and one
-//     called unknown, with pictures of whole screens (JPEG, PNG or WebP)
+//     called unknown, with pictures of whole screens (JPEG, PNG or WebP);
+//     testdata/screens/render.js makes a few synthetic ones
 //   - SNOOPY_TEST_ACTIVITY_REMOTE_KEY, or else ANTHROPIC_API_KEY
 //   - SNOOPY_TEST_ACTIVITY_REMOTE_URL and _MODEL, if not the defaults
 //   - SNOOPY_TEST_ACTIVITY_REMOTE_SIZES, if not 1280x720,640x360,320x180

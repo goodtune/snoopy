@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -220,7 +221,7 @@ func TestRemoteActivity(t *testing.T) {
 
 // Two activities on one picture share its 1, and the log does not name them.
 func TestRemoteActivityOnASplitScreen(t *testing.T) {
-	s := remotetest.New(t, remotetest.Activity("software_development", "gaming"))
+	s := remotetest.New(t, remotetest.Activity("coding", "gaming"))
 	const name = "snoopy.camera.activity.classifications"
 	rec := remotely(t, s.URL, remotetest.Key, func(rec *telemetrytest.Recorder) {
 		until(t, "answers", func() bool { v, _ := rec.Value(name); return v >= 5 })
@@ -232,7 +233,7 @@ func TestRemoteActivityOnASplitScreen(t *testing.T) {
 	}
 	rec.Want(n/2, name, attribute.String("activity", "software_development"), source)
 	rec.Want(n/2, name, attribute.String("activity", "gaming"), source)
-	if got := append(rec.Logs("gaming"), rec.Logs("software_development")...); len(got) != 0 {
+	if got := slices.Concat(rec.Logs("gaming"), rec.Logs("software_development"), rec.Logs("coding")); len(got) != 0 {
 		t.Errorf("logged: %+v", got)
 	}
 	for _, sp := range rec.AllSpans() {

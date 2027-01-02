@@ -97,9 +97,9 @@ and `yes` mean `local`, and `0`, `false` and `no` mean `off`, as in version 0.7.
 | Activity | The screen shows |
 | --- | --- |
 | `gaming` | A game |
-| `terminal` | A terminal. For the remote model, only if it is used for anything but code: shell commands, logs, system tools |
+| `terminal` | A terminal. For the remote model, only one that shows no code: commands and their output, logs, system tools |
 | `web_browsing` | A web browser |
-| `software_development` | A code editor or IDE. For the remote model, writing, changing or reviewing code in any application, including a terminal editor or a coding assistant in a terminal |
+| `software_development` | A code editor or IDE. For the remote model, source code, a diff or a coding assistant in any window, also in a terminal |
 | `office_productivity` | A document, spreadsheet, presentation, calendar or e-mail |
 | `video_playback` | A film or video |
 | `messaging` | A chat |
@@ -116,12 +116,19 @@ answer is counted again without asking a model, so the counter's share of an
 activity is its share of the time.
 
 Every picture counts as 1. The local model always gives one answer. The remote
-one can name two activities if two windows split the screen, side by side or one
-above the other, in roughly equal parts: then each counts as 0.5, and so do the
-samples that repeat the answer. A window in front of others, a small overlay, a
-sidebar, a notification or picture-in-picture does not make two: the activity of
-the window in front counts as 1. Two windows with the same activity,
-such as two terminals side by side, are one activity and count as 1.
+one can name two activities if two windows lie next to each other, side by side
+or one above the other, neither covers the other, and each fills a third of the
+screen or more. Then each activity counts as 0.5, and so do the samples that
+repeat the answer. Overlap is never a split: if a window lies on top of another,
+only the one on top counts, as 1, however much of the other shows around it.
+Small overlays make no difference. Two windows with the same activity, such as
+two terminals side by side, are one activity and count as 1.
+
+The remote model first writes down two things that it sees: how the windows lie,
+and whether a terminal shows code. The camera holds it to them. If the windows
+are not side by side, only the first activity counts, even if the model names
+two. And if a terminal shows code, `terminal` is counted as
+`software_development`, unless the model names that as well.
 
 The two models do not draw the line between `terminal` and
 `software_development` in the same place. The local one compares the look of the
@@ -197,7 +204,7 @@ start, that there is nothing to fall back to. Then try it and restart the camera
 ```console
 $ sudo snoopy-camera activity-test --remote screenshot.png
 claude-haiku-5-5 at api.anthropic.com, pictures of at most 1280x720
-screenshot.png: web_browsing (2.1s, sent as 1280x720, 1869 input and 12 output tokens)
+screenshot.png: web_browsing (2.1s, sent as 1280x720, 2050 input and 28 output tokens)
 ```
 
 (The figures are an example.) Two activities look like
@@ -239,7 +246,7 @@ that does not recognise the name of the model, for example an alias of your own,
 may drop these settings without an error. The answers are then slower and cost
 more, and one that thinks for too long is cut short and not used (`invalid` in
 the [metrics](telemetry.md#camera)). `activity-test --remote` shows it: expect
-about a dozen output tokens and an answer in about two seconds. If there are many
+about 30 output tokens and an answer in about two seconds. If there are many
 more, change the model's configuration in the gateway, so that it knows what the
 model supports (in LiteLLM, for example, adaptive thinking).
 
@@ -280,26 +287,26 @@ Claude Haiku 5.5 costs 0.10 US dollars for a million input tokens and 0.50 for
 a million output tokens
 ([prices](https://platform.claude.com/docs/en/about-claude/pricing), December
 2026). These are list prices: a gateway or another provider may charge something
-else. In a first trial, a request with a picture of 1280x720 was 1869 input and
-12 output tokens. 1196 of them are the picture, which counts as one token for each
-28 by 28 pixels, rounded up; the other 673 are the text. That was version 0.8.0. The
-text has become about 300 characters longer since, which should be some 70 to 80
-tokens, and an answer with two activities is a few tokens longer; neither has
-been measured yet.
+else. In version 0.8.0, a request with a picture of 1280x720 was measured at 1869
+input and 12 output tokens, and in a trial while this version was made at 1985
+and 13 to 17. 1196 of the input tokens are the picture, which counts as one token
+for each 28 by 28 pixels, rounded up; the rest is the text. The text has changed
+once more since that trial. From its length, expect about 2050 input and 30
+output tokens; that has not been measured yet.
 
 > cost per hour = requests per hour × (input tokens × 0.10 + output tokens × 0.50) / 1,000,000
 
 If the screen changes all the time, there are at most 720 requests an hour at the
-default interval of 5 s, and 240 at 15 s. Estimates at list prices; the two
-smaller sizes are calculated, not measured:
+default interval of 5 s, and 240 at 15 s. All of these are estimates, at list
+prices:
 
 | Size | Input tokens | For a request | At most for an hour, at `5s` | At `15s` |
 | --- | --- | --- | --- | --- |
-| `1280x720` | 1869 | $0.00019 | $0.14 | $0.05 |
-| `640x360` | 972 | $0.00010 | $0.07 | $0.02 |
-| `320x180` | 757 | $0.00008 | $0.06 | $0.02 |
+| `1280x720` | 2050 | $0.00022 | $0.16 | $0.05 |
+| `640x360` | 1154 | $0.00013 | $0.09 | $0.03 |
+| `320x180` | 939 | $0.00011 | $0.08 | $0.03 |
 
-At `1280x720`, that is at most $3.33 for 24 hours at `5s`, and $1.11 at `15s`.
+At `1280x720`, that is at most $3.80 for 24 hours at `5s`, and $1.27 at `15s`.
 
 `activity-test --remote` shows the real number of tokens, and
 `snoopy.camera.activity.remote.tokens` counts them. A longer
