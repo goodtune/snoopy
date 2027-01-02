@@ -120,8 +120,8 @@ one can name two activities if two windows split the screen, side by side or one
 above the other, in roughly equal parts: then each counts as 0.5, and so do the
 samples that repeat the answer. A window in front of others, a small overlay, a
 sidebar, a notification or picture-in-picture does not make two: the activity of
-the window in front counts as 1. Two windows with the same activity are one
-activity.
+the window in front counts as 1. Two windows with the same activity,
+such as two terminals side by side, are one activity and count as 1.
 
 The two models do not draw the line between `terminal` and
 `software_development` in the same place. The local one compares the look of the
@@ -259,7 +259,7 @@ failed, the picture is [sent again](#when-it-fails).
 #### When it fails
 
 There is one attempt for each sample. If there is no answer in time, or an
-error, a refusal or anything but one or two different activities, the local model answers
+error, a refusal or anything but one or two of the activities, the local model answers
 instead. That is only for now: if the screen then stays the same, the remote
 model is asked again at a later sample, at least about 15 seconds after the last
 request, until it has answered once. An `unknown` from the remote model is an

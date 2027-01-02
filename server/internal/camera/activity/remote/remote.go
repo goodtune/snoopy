@@ -288,17 +288,18 @@ func parse(m *anthropic.Message, floor *float64) (activity.Result, bool) {
 }
 
 // result checks the activities that the model named. Unknown next to another
-// one adds nothing, so that only the other one counts.
+// one adds nothing, so that only the other one counts. A name given twice, as
+// for two terminals side by side, is one activity.
 func result(names []activity.Activity) (activity.Result, bool) {
 	if len(names) == 0 || len(names) > maxAnswers {
 		return activity.Result{}, false
 	}
-	for i, a := range names {
-		if a != activity.Unknown && !slices.Contains(activity.Activities[:], a) || slices.Contains(names[:i], a) {
+	for _, a := range names {
+		if a != activity.Unknown && !slices.Contains(activity.Activities[:], a) {
 			return activity.Result{}, false
 		}
 	}
-	if len(names) == 1 {
+	if len(names) == 1 || names[0] == names[1] {
 		return activity.Result{Activity: names[0]}, true
 	}
 	switch activity.Unknown {

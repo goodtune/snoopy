@@ -147,7 +147,7 @@ func TestAnswers(t *testing.T) {
 	}
 }
 
-// Two activities count only if they are two, and known.
+// Two activities count as two only if they differ and are known.
 func TestTwoActivities(t *testing.T) {
 	s := remotetest.New(t, nil)
 	for _, c := range []struct {
@@ -158,8 +158,10 @@ func TestTwoActivities(t *testing.T) {
 		{[]string{"gaming", "software_development"}, "gaming + software_development"},
 		{[]string{"gaming", "unknown"}, "gaming"},
 		{[]string{"unknown", "gaming"}, "gaming"},
-		{[]string{"gaming", "gaming"}, ""},
-		{[]string{"unknown", "unknown"}, ""},
+		{[]string{"terminal", "terminal"}, "terminal"},
+		{[]string{"unknown", "unknown"}, "unknown"},
+		{[]string{"terminal", "terminal", "terminal"}, ""},
+		{[]string{"sleeping", "sleeping"}, ""},
 		{[]string{"gaming", "terminal", "messaging"}, ""},
 		{[]string{"gaming", "terminal", "unknown"}, ""},
 		{[]string{"gaming", "sleeping"}, ""},

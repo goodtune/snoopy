@@ -47,7 +47,7 @@ const maxAnswers = 2
 
 // schema is what the answer has to look like. Structured outputs support
 // neither a range for a number nor maxItems or uniqueItems for a list (each is
-// a 400), so parse checks those.
+// a 400), so parse deals with those.
 func schema(confidence bool) map[string]any {
 	names := make([]string, 0, len(activity.Activities)+1)
 	for _, a := range activity.Activities {
