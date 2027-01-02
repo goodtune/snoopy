@@ -130,6 +130,13 @@ are not side by side, only the first activity counts, even if the model names
 two. And if a terminal shows code, `terminal` is counted as
 `software_development`, unless the model names that as well.
 
+Two limits of the remote model are known:
+
+- Source code that a terminal merely displays counts as `software_development`
+  too. Printing a script with `cat` is enough; nobody has to be working on it.
+- A game that is embedded in a web page, with text around it, can be counted as
+  `web_browsing` instead of `gaming`.
+
 The two models do not draw the line between `terminal` and
 `software_development` in the same place. The local one compares the look of the
 screen with fixed descriptions, and still tends to call coding in a terminal
@@ -204,7 +211,7 @@ start, that there is nothing to fall back to. Then try it and restart the camera
 ```console
 $ sudo snoopy-camera activity-test --remote screenshot.png
 claude-haiku-5-5 at api.anthropic.com, pictures of at most 1280x720
-screenshot.png: web_browsing (2.1s, sent as 1280x720, 2050 input and 28 output tokens)
+screenshot.png: web_browsing (2.1s, sent as 1280x720, 2122 input and 29 output tokens)
   layout=single terminal_shows_code=false model=[web_browsing] -> web_browsing
 ```
 
@@ -251,7 +258,7 @@ that does not recognise the name of the model, for example an alias of your own,
 may drop these settings without an error. The answers are then slower and cost
 more, and one that thinks for too long is cut short and not used (`invalid` in
 the [metrics](telemetry.md#camera)). `activity-test --remote` shows it: expect
-about 30 output tokens and an answer in about two seconds. If there are many
+29 to 42 output tokens and an answer in about two seconds. If there are many
 more, change the model's configuration in the gateway, so that it knows what the
 model supports (in LiteLLM, for example, adaptive thinking).
 
@@ -292,34 +299,33 @@ Claude Haiku 5.5 costs 0.10 US dollars for a million input tokens and 0.50 for
 a million output tokens
 ([prices](https://platform.claude.com/docs/en/about-claude/pricing), December
 2026). These are list prices: a gateway or another provider may charge something
-else. In version 0.8.0, a request with a picture of 1280x720 was measured at 1869
-input and 12 output tokens, and in a trial while this version was made at 1985
-and 13 to 17. 1196 of the input tokens are the picture, which counts as one token
-for each 28 by 28 pixels, rounded up; the rest is the text. The text has changed
-once more since that trial. From its length, expect about 2050 input and 30
-output tokens; that has not been measured yet.
+else. A request with a picture of 1280x720 was measured at 2122 input tokens and
+29 to 42 output tokens. In version 0.8.0 it was 1869 and 12, so a request now
+costs about a fifth more. 1196 of the input tokens are the picture, which counts
+as one token for each 28 by 28 pixels, rounded up; the rest is the text.
 
 > cost per hour = requests per hour × (input tokens × 0.10 + output tokens × 0.50) / 1,000,000
 
 If the screen changes all the time, there are at most 720 requests an hour at the
-default interval of 5 s, and 240 at 15 s. All of these are estimates, at list
-prices:
+default interval of 5 s, and 240 at 15 s. At list prices and with 42 output
+tokens (the two smaller sizes are calculated, not measured):
 
 | Size | Input tokens | For a request | At most for an hour, at `5s` | At `15s` |
 | --- | --- | --- | --- | --- |
-| `1280x720` | 2050 | $0.00022 | $0.16 | $0.05 |
-| `640x360` | 1154 | $0.00013 | $0.09 | $0.03 |
-| `320x180` | 939 | $0.00011 | $0.08 | $0.03 |
+| `1280x720` | 2122 | $0.00023 | $0.17 | $0.06 |
+| `640x360` | 1225 | $0.00014 | $0.10 | $0.03 |
+| `320x180` | 1010 | $0.00012 | $0.09 | $0.03 |
 
-At `1280x720`, that is at most $3.80 for 24 hours at `5s`, and $1.27 at `15s`.
+At `1280x720`, that is at most $4.03 for 24 hours at `5s`, and $1.34 at `15s`.
 
 `activity-test --remote` shows the real number of tokens, and
 `snoopy.camera.activity.remote.tokens` counts them. A longer
 `SNOOPY_CAMERA_ACTIVITY_INTERVAL` costs less in proportion. Set a spending limit
 for the key where you get it: the camera has none.
 
-How many screens it gets right at each size has not been measured yet. To do so
-with your own labelled screenshots, see `TestEvaluateRemote` in the source.
+It has been tried with only a dozen pictures, all at `1280x720`. How many screens
+it gets right at each size has not been measured yet. To do so with your own
+labelled screenshots, see `TestEvaluateRemote` in the source.
 
 ### The model
 

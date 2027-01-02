@@ -165,8 +165,8 @@ model (`SNOOPY_CAMERA_ACTIVITY=remote`):
   `software_development`, and `terminal` is everything else there. Expect the
   first to rise and the second to fall at the upgrade. The local model has not
   changed, and still tends to call both `terminal`.
-- A request costs roughly 15% more
-  ([estimates](docs/camera.md#what-it-costs)).
+- A request costs about a fifth more
+  ([figures](docs/camera.md#what-it-costs)).
 
 The model that `fetch-model` or `import-model` installed stays valid.
 
