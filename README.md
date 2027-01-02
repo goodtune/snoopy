@@ -72,6 +72,27 @@ wget https://github.com/goodtune/snoopy/releases/download/v0.1.0/snoopy_0.1.0_am
 sudo apt install ./snoopy_0.1.0_amd64.deb
 ```
 
+**Another package named `snoopy`.** Fedora and EPEL ship an unrelated `snoopy`
+(it logs commands to syslog) with a higher version, 2.5.2. So `dnf upgrade` and
+GNOME Software can offer it as an update, which would replace this one. Exclude
+it from every repository that has it: on Fedora, add this line to the sections
+`[fedora]` in `/etc/yum.repos.d/fedora.repo` and `[updates]` in
+`/etc/yum.repos.d/fedora-updates.repo`, and with EPEL to `[epel]` in its file:
+
+```ini
+excludepkgs=snoopy
+```
+
+With dnf5 (Fedora 41 or later), this command does the same for dnf. It leaves
+those files alone and writes to `/etc/dnf/repos.override.d/`, which GNOME
+Software may not read on older releases of Fedora:
+
+```bash
+sudo dnf config-manager setopt fedora.excludepkgs=snoopy updates.excludepkgs=snoopy
+```
+
+Installing or upgrading from the rpm of a release, as above, is not affected.
+
 The packages install `/usr/bin/snoopy`, the user unit
 `/usr/lib/systemd/user/snoopy.service` and
 `/usr/share/doc/snoopy/snoopy.conf.example`, and recommend `ffmpeg`. They
