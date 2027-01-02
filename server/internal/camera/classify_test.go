@@ -47,7 +47,7 @@ func TestClassifyWithoutAModel(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.ActivityModel = t.TempDir()
 	// It returns by itself, and the camera goes on.
-	classify(t.Context(), cfg, func() *activity.Frame { t.Error("sampled"); return nil }, nil, in)
+	classify(t.Context(), cfg, func() *activity.Frame { t.Error("sampled"); return nil }, nil, newOnDemand(0), in)
 	if got := rec.Logs("activity classification is off"); len(got) != 1 || got[0].Severity != "WARN" {
 		t.Errorf("logs: %+v", got)
 	}
@@ -143,7 +143,7 @@ func remotely(t *testing.T, url, key string, wait func(*telemetrytest.Recorder))
 			m := newCanvas(640, 360)
 			fill(m.Y, uint8(n.Add(1)*40)) //nolint:gosec // wraps
 			return &activity.Frame{Image: m, Rect: image.Rect(0, 0, 640, 360), ID: n.Load()}
-		}, nil, in)
+		}, nil, newOnDemand(0), in)
 	}()
 	wait(rec)
 	cancel()

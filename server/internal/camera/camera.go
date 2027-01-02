@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"net/http"
 	"os/exec"
 	"path/filepath"
 	"sync"
@@ -311,6 +312,10 @@ func run(ctx context.Context, cfg Config, o Options, who sessions) error {
 		OnAuthFailed: in.authFailed,
 		Wrap:         in.http,
 	}
+	saved := newOnDemand(cfg.ArchiveClassifyLimit)
+	if cfg.ArchiveToken != "" {
+		dev.Wrap = func(h http.Handler) http.Handler { return in.http(serveArchive(cfg, saved, dev, in, h)) }
+	}
 	dev.Init()
 	dir = newDirector(cfg, src, who, dev.SetMotion, in)
 	publish := rtsp.publish
@@ -347,6 +352,9 @@ func run(ctx context.Context, cfg Config, o Options, who sessions) error {
 	ports := fmt.Sprintf("camera %q: ONVIF on port %d, RTSP on port %d", cfg.Name, cfg.ONVIFPort, cfg.RTSPPort)
 	// The name to sign in with is half of what it takes.
 	in.log.Info(ports, telemetry.LocalText("%s, signing in as %q", ports, cfg.User))
+	if cfg.ArchiveToken != "" {
+		in.log.Info("the archive of saved video and frames is served on the ONVIF port to whoever has its token")
+	}
 
 	var wg sync.WaitGroup
 	wg.Go(func() { dir.run(ctx) })
@@ -372,7 +380,7 @@ func run(ctx context.Context, cfg Config, o Options, who sessions) error {
 		wg.Go(func() { tidy(ctx) })
 	}
 	if err == nil && cfg.Activity != ActivityOff {
-		wg.Go(func() { classify(ctx, cfg, dir.screen.Load, keep, in) })
+		wg.Go(func() { classify(ctx, cfg, dir.screen.Load, keep, saved, in) })
 	}
 	if cfg.Discovery {
 		wg.Go(func() { dev.Discover(ctx) })

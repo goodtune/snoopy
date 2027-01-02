@@ -43,7 +43,7 @@ func TestKeepsWhatWasClassified(t *testing.T) {
 	wg.Go(func() {
 		classify(ctx, cfg, func() *activity.Frame {
 			return &activity.Frame{Image: m, Rect: m.Rect, ID: 1, At: at, User: "alex"}
-		}, keep, in)
+		}, keep, newOnDemand(0), in)
 	})
 	until(t, "samples", func() bool {
 		n, _ := rec.Value("snoopy.camera.activity.skipped", attribute.String("reason", "unchanged"))

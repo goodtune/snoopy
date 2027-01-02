@@ -36,8 +36,9 @@ func whyOff(cfg Config, err error) string {
 // pictures that the director has decoded anyway. Nothing else depends on it:
 // if it cannot start, it says so once and the camera goes on without it.
 // Results are neither logged nor saved, because they tell what a person does.
-// The pictures that were classified go to keep, which may be nil.
-func classify(ctx context.Context, cfg Config, screen func() *activity.Frame, keep func(stills.Picture), in *instruments) {
+// The pictures that were classified go to keep, which may be nil. saved gets
+// the use of the models.
+func classify(ctx context.Context, cfg Config, screen func() *activity.Frame, keep func(stills.Picture), saved *onDemand, in *instruments) {
 	r := cfg.ActivityRemote
 	useRemote := cfg.Activity == ActivityRemote
 	if useRemote && !r.HasCredential() {
@@ -58,6 +59,11 @@ func classify(ctx context.Context, cfg Config, screen func() *activity.Frame, ke
 	if c != nil {
 		local = fmt.Sprintf("%s (ONNX Runtime %s)", info.Model, info.Runtime)
 	}
+	var models models
+	if c != nil {
+		l := &shared{c: c}
+		c, models.local = l, once{l}
+	}
 	var sent []byte // the last picture that the remote model answered
 	if !useRemote {
 		in.log.Info(fmt.Sprintf("classifying the screen every %v with %s as one of %v or %s",
@@ -69,7 +75,14 @@ func classify(ctx context.Context, cfg Config, screen func() *activity.Frame, ke
 			in.log.Warn("WARNING: the connection to the remote activity classification is not encrypted: others on the network can see the pictures of the screen and the key", telemetry.AlsoLocal)
 		}
 	}
+	if useRemote {
+		own := newRemote(r, nil, in)
+		defer func() { _ = own.Close() }()
+		models.remote = own
+	}
+	saved.models.Store(&models)
 	defer func() {
+		saved.models.Store(nil)
 		if err := c.Close(); err != nil {
 			in.log.Warn(fmt.Sprintf("WARNING: activity classification: %v", err))
 		}

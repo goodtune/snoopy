@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"snoopy/internal/archive"
 	"snoopy/internal/camera/activity"
 	"snoopy/internal/camera/activity/remote"
 	"snoopy/internal/camera/frames"
@@ -61,6 +62,10 @@ type Config struct {
 	Frames     bool // save the pictures that are classified
 	FramesDir  string
 	FramesDays int
+
+	ArchiveToken         string        // "": the archive is not served
+	ArchiveMaxClip       time.Duration // longest video for one request
+	ArchiveClassifyLimit int           // for each minute; 0: never
 
 	ShowVersion bool
 
@@ -134,6 +139,10 @@ const (
 	remoteKey       = "activity-remote-key"
 	remoteAuthToken = "activity-remote-auth-token"
 )
+
+// archiveToken gives access to everything that was saved. It is not a flag
+// either.
+const archiveToken = "archive-token"
 
 // remoteFlags defines the settings of the remote model, with their defaults.
 func remoteFlags(fs *flag.FlagSet, r *remote.Config) {
@@ -284,6 +293,8 @@ func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Wr
 	fs.BoolVar(&c.Frames, "frames", true, usage("frames", "With -activity: save each picture of the screen that is classified as a JPEG in -frames-dir (not what it was classified as)"))
 	fs.StringVar(&c.FramesDir, "frames-dir", "/var/lib/snoopy-camera/frames", usage("frames-dir", "Directory for those pictures"))
 	fs.IntVar(&c.FramesDays, "frames-days", 30, usage("frames-days", "Delete them after this many days (0 keeps them); on a nearly full disk (-video-free-gb) the oldest go earlier"))
+	fs.DurationVar(&c.ArchiveMaxClip, "archive-max-clip", time.Hour, usage("archive-max-clip", "Longest video that the archive gives out at once. The archive (saved video and frames by time) is only served if its own token is set, which is only an environment variable: "+EnvName(archiveToken)))
+	fs.IntVar(&c.ArchiveClassifyLimit, "archive-classify-limit", 10, usage("archive-classify-limit", "How many saved frames a minute may be classified on request, which with -activity=remote costs money (0: none)"))
 	fs.BoolVar(&c.ShowVersion, "version", false, "Print version information and exit")
 
 	envErrs := fromEnv(fs, lookupEnv)
@@ -305,6 +316,8 @@ func ParseConfig(lookupEnv func(string) (string, bool), args []string, out io.Wr
 		c.Password = strings.TrimSpace(v)
 	}
 	remoteCredentials(lookupEnv, &c.ActivityRemote)
+	token, _ := lookupEnv(EnvName(archiveToken))
+	c.ArchiveToken = strings.TrimSpace(token)
 	if c.Name == "" {
 		h, err := os.Hostname()
 		if err != nil {
@@ -375,6 +388,19 @@ func (c *Config) validate() error {
 	}
 	if c.FramesDays < 0 || c.FramesDays > 36500 {
 		errs = append(errs, "-frames-days must not be negative")
+	}
+	if c.ArchiveToken != "" {
+		if err := archive.CheckToken(c.ArchiveToken); err != nil {
+			errs = append(errs, fmt.Sprintf("%s %v", EnvName(archiveToken), err))
+		} else if c.ArchiveToken == c.Password {
+			errs = append(errs, EnvName(archiveToken)+" must not be the same as "+EnvName("password"))
+		}
+	}
+	if c.ArchiveMaxClip < time.Minute || c.ArchiveMaxClip > 24*time.Hour {
+		errs = append(errs, "-archive-max-clip must be 1m-24h")
+	}
+	if c.ArchiveClassifyLimit < 0 || c.ArchiveClassifyLimit > 1000 {
+		errs = append(errs, "-archive-classify-limit must be 0-1000")
 	}
 	if c.ActivityInterval < time.Second {
 		errs = append(errs, "-activity-interval must be at least 1s")

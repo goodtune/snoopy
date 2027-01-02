@@ -57,7 +57,7 @@ type Device struct {
 	// unauthorized).
 	OnRequest func(ctx context.Context, service, action, result string)
 	// OnAuthFailed is told about each sign-in that was wrong, by service
-	// (onvif or http), not about requests without one.
+	// (onvif, http or that of a Token), not about requests without one.
 	OnAuthFailed func(service string)
 	// Wrap wraps the HTTP handler that Serve uses.
 	Wrap func(http.Handler) http.Handler

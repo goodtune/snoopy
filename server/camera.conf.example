@@ -127,6 +127,21 @@
 # (SNOOPY_CAMERA_VIDEO_FREE_GB) the oldest go earlier.
 #SNOOPY_CAMERA_FRAMES_DAYS=30
 
+# The archive: what was saved (video and frames), by date and time, over HTTP on
+# the ONVIF port. WHOEVER HAS THIS TOKEN CAN SEE ALL THAT WAS ON THE SCREEN IN THE
+# LAST 30 DAYS, or for as long as it is kept. It is off until you set a token of
+# its own, of at least 24 characters, different on every computer. Make one with:
+#   openssl rand -hex 32
+# It is a secret: keep this file root-owned and mode 0600. See "The archive" in
+# /usr/share/doc/snoopy/camera.md.
+#SNOOPY_CAMERA_ARCHIVE_TOKEN=
+# The longest video that it gives out at once (1m to 24h).
+#SNOOPY_CAMERA_ARCHIVE_MAX_CLIP=1h
+# How many saved frames a minute it classifies when asked to. With
+# SNOOPY_CAMERA_ACTIVITY=remote each one is sent there again and costs money.
+# 0 turns it off.
+#SNOOPY_CAMERA_ARCHIVE_CLASSIFY_LIMIT=10
+
 # Telemetry (optional; see /usr/share/doc/snoopy/telemetry.md): metrics, logs
 # and traces for an OpenTelemetry collector, for example Grafana Alloy on this
 # computer. Off until an endpoint is set. Other standard OTEL_* variables work

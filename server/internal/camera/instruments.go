@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
+	"snoopy/internal/archive"
 	"snoopy/internal/camera/activity"
 	"snoopy/internal/camera/activity/remote"
 	"snoopy/internal/camera/stills"
@@ -49,6 +51,8 @@ type instruments struct {
 	stillsDropped metric.Int64Counter
 	stillsDeleted metric.Int64Counter
 
+	archiveRequests metric.Int64Counter
+
 	activities        metric.Int64Counter
 	activitySkipped   metric.Int64Counter
 	inferenceDuration metric.Float64Histogram
@@ -80,6 +84,7 @@ func newInstruments(t *telemetry.Telemetry) *instruments {
 	in.stillBytes = counter("snoopy.camera.archive.frames.bytes", "By", "Classified pictures of the screen written to the disk, in bytes")
 	in.stillsDropped = counter("snoopy.camera.archive.frames.dropped", "{frame}", "Classified pictures of the screen that were not saved, by reason")
 	in.stillsDeleted = counter("snoopy.camera.archive.frames.deleted", "{frame}", "Saved pictures of the screen that were deleted, by reason")
+	in.archiveRequests = counter("snoopy.camera.archive.requests", "{request}", "Questions to the archive of saved video and frames, by operation, by how they came and by result")
 	in.activities = counter("snoopy.camera.activity.classifications", "{classification}", "Completed classifications of the screen, by activity and by where the model runs")
 	in.activitySkipped = counter("snoopy.camera.activity.skipped", "{sample}", "Samples of the screen for which the model did not run, by reason")
 	in.inferenceDuration, _ = t.Meter.Float64Histogram("snoopy.camera.activity.inference.duration", metric.WithUnit("s"),
@@ -104,6 +109,11 @@ func (in *instruments) stillDropped(why stills.Reason) {
 
 func (in *instruments) stillDeleted(why stills.Reason) {
 	in.stillsDeleted.Add(context.Background(), 1, metric.WithAttributes(attribute.String("reason", string(why))))
+}
+
+func (in *instruments) archiveRequest(ctx context.Context, operation, via, result string) {
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String("snoopy.archive.operation", operation), attribute.String("snoopy.archive.result", result))
+	in.archiveRequests.Add(ctx, 1, metric.WithAttributes(attribute.String("operation", operation), attribute.String("via", via), attribute.String("result", result)))
 }
 
 // Classified, Inferred and Skipped implement activity.Metrics.
@@ -221,6 +231,8 @@ func route(path string) string {
 		return "/onvif/subscription/{id}"
 	case strings.HasPrefix(path, "/images/"):
 		return "/images/{file}"
+	case slices.Contains(archive.Routes, path):
+		return path
 	}
 	return ""
 }
