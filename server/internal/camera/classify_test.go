@@ -233,7 +233,7 @@ func TestRemoteActivityOnASplitScreen(t *testing.T) {
 	}
 	rec.Want(n/2, name, attribute.String("activity", "software_development"), source)
 	rec.Want(n/2, name, attribute.String("activity", "gaming"), source)
-	if got := slices.Concat(rec.Logs("gaming"), rec.Logs("software_development"), rec.Logs("coding")); len(got) != 0 {
+	if got := slices.Concat(rec.Logs("gaming"), rec.Logs("software_development"), rec.Logs("coding"), rec.Logs("side_by_side")); len(got) != 0 {
 		t.Errorf("logged: %+v", got)
 	}
 	for _, sp := range rec.AllSpans() {

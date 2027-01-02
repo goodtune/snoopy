@@ -181,7 +181,12 @@ func TestRemoteActivityTest(t *testing.T) {
 	a.expect(test(0, picture), "claude-haiku-5-5 at 127.0.0.1:", "a.png: gaming (", "sent as 360x360, 1500 input and 12 output tokens")
 	a.expect(test(1, filepath.Join(dir, "none.png"), picture), "no such file", "a.png: gaming")
 	s.Set(remotetest.Activity("coding", "gaming"))
-	a.expect(test(0, picture), "a.png: software_development + gaming (")
+	a.expect(test(0, picture), "a.png: software_development + gaming (",
+		"\n  layout=side_by_side terminal_shows_code=false model=[coding gaming] -> software_development + gaming\n")
+	s.Set(remotetest.Answer("overlapping", false, "gaming", "shell_commands"))
+	a.expect(test(0, picture), "a.png: gaming (", "\n  layout=overlapping terminal_shows_code=false model=[gaming shell_commands] -> gaming\n")
+	s.Set(remotetest.Answer("single", true, "shell_commands"))
+	a.expect(test(0, picture), "a.png: software_development (", "\n  layout=single terminal_shows_code=true model=[shell_commands] -> software_development\n")
 	s.Set(remotetest.Status(400, "no thinking here"))
 	a.expect(test(1, picture), "HTTP status 400", "no thinking here")
 	// The environment comes first.

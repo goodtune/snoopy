@@ -205,10 +205,15 @@ start, that there is nothing to fall back to. Then try it and restart the camera
 $ sudo snoopy-camera activity-test --remote screenshot.png
 claude-haiku-5-5 at api.anthropic.com, pictures of at most 1280x720
 screenshot.png: web_browsing (2.1s, sent as 1280x720, 2050 input and 28 output tokens)
+  layout=single terminal_shows_code=false model=[web_browsing] -> web_browsing
 ```
 
 (The figures are an example.) Two activities look like
-`software_development + gaming`, the more prominent one first. It uses the settings in `/etc/snoopy/camera.conf`
+`software_development + gaming`, the more prominent one first. The second line has
+what the model said it [sees](#activity-classification), its own names for the
+activities (`coding` is `software_development`, and `shell_commands` is
+`terminal`), and what the camera made of that. Only this command shows it; the
+service never logs it. It uses the settings in `/etc/snoopy/camera.conf`
 (`--config` names another file); those in the environment take precedence. If
 something is wrong, it shows what the server said, which the service's log does
 not. While the camera runs, its log names the host that gets the pictures:

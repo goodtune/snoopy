@@ -387,10 +387,16 @@ func (c *modelCommands) testRemote(config string, pictures []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	var x remote.Exchange
-	cl := remote.New(cfg, remote.Options{Begin: func(ctx context.Context) (context.Context, func(remote.Exchange)) {
-		return ctx, func(now remote.Exchange) { x = now }
-	}})
+	var (
+		x    remote.Exchange
+		said string
+	)
+	cl := remote.New(cfg, remote.Options{
+		Begin: func(ctx context.Context) (context.Context, func(remote.Exchange)) {
+			return ctx, func(now remote.Exchange) { x = now }
+		},
+		Explain: func(s string) { said = s },
+	})
 	defer func() { _ = cl.Close() }()
 	c.say("%s at %s, pictures of at most %dx%d", cfg.Model, cfg.Host(), cfg.Width, cfg.Height)
 	rc := 0
@@ -413,6 +419,7 @@ func (c *modelCommands) testRemote(config string, pictures []string) int {
 		}
 		c.say("%s: %s (%s%v, sent as %dx%d, %d input and %d output tokens)", p, r.Names(), sure,
 			r.Inference.Round(time.Millisecond), x.Picture.X, x.Picture.Y, x.InputTokens, x.OutputTokens)
+		c.say("  %s", said)
 	}
 	return rc
 }

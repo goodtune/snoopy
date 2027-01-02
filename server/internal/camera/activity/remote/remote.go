@@ -99,6 +99,10 @@ type Options struct {
 	// Begin, if not nil, is called before each request. It may return
 	// another context, and a function to call once the request is over.
 	Begin func(context.Context) (context.Context, func(Exchange))
+	// Explain, if not nil, is called with what the model said and what became
+	// of it. It is for whoever tries the model by hand: the service must not
+	// set it, because it tells what is on the screen.
+	Explain func(string)
 }
 
 // Error is why there is no answer. Its text is fit for the log: it has
@@ -117,6 +121,7 @@ func (e *Error) Error() string { return e.reason }
 type Classifier struct {
 	cfg      Config
 	begin    func(context.Context) (context.Context, func(Exchange))
+	explain  func(string)
 	messages anthropic.MessageService
 	http     *http.Client
 	schema   map[string]any
@@ -124,7 +129,7 @@ type Classifier struct {
 
 // New returns a classifier. It connects to nothing yet.
 func New(cfg Config, o Options) *Classifier {
-	c := &Classifier{cfg: cfg, begin: o.Begin, schema: schema(cfg.Confidence != nil)}
+	c := &Classifier{cfg: cfg, begin: o.Begin, explain: o.Explain, schema: schema(cfg.Confidence != nil)}
 	if c.begin == nil {
 		c.begin = func(ctx context.Context) (context.Context, func(Exchange)) { return ctx, func(Exchange) {} }
 	}
@@ -247,9 +252,12 @@ func (c *Classifier) ask(ctx context.Context, picture []byte) (activity.Result, 
 	case m.StopReason != anthropic.StopReasonEndTurn:
 		return fail(Invalid, string(m.StopReason), "the model did not finish its answer")
 	}
-	r, ok := parse(m, c.cfg.Confidence)
+	r, a, ok := parse(m, c.cfg.Confidence)
 	if !ok {
 		return fail(Invalid, m.RawJSON(), "the answer is not one or two of the activities")
+	}
+	if c.explain != nil {
+		c.explain(fmt.Sprintf("layout=%s terminal_shows_code=%v model=%v -> %s", a.Layout, *a.TerminalShowsCode, a.Activities, r.Names()))
 	}
 	x.Outcome = OK
 	return r, x, nil
@@ -265,7 +273,7 @@ type answer struct {
 
 // parse reads the answer from the last text in m. With a floor, the model's
 // confidence is in the whole answer: below it, both activities are dropped.
-func parse(m *anthropic.Message, floor *float64) (activity.Result, bool) {
+func parse(m *anthropic.Message, floor *float64) (activity.Result, answer, bool) {
 	var text string
 	for _, b := range m.Content {
 		if t, ok := b.AsAny().(anthropic.TextBlock); ok {
@@ -274,22 +282,22 @@ func parse(m *anthropic.Message, floor *float64) (activity.Result, bool) {
 	}
 	var a answer
 	if json.Unmarshal([]byte(text), &a) != nil {
-		return activity.Result{}, false
+		return activity.Result{}, answer{}, false
 	}
 	r, ok := a.result()
 	if !ok {
-		return activity.Result{}, false
+		return activity.Result{}, answer{}, false
 	}
 	if floor == nil {
-		return r, true
+		return r, a, true
 	}
 	if a.Confidence == nil || *a.Confidence < 0 || *a.Confidence > 1 {
-		return activity.Result{}, false
+		return activity.Result{}, answer{}, false
 	}
 	if r.Score = *a.Confidence; r.Score < *floor {
 		r.Activity, r.Second = activity.Unknown, ""
 	}
-	return r, true
+	return r, a, true
 }
 
 // result checks the answer, and makes the activities agree with what the model
