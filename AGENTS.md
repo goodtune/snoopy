@@ -292,10 +292,17 @@ CI mirrors these commands; keep them passing locally before pushing.
     official builds send telemetry to Microsoft by default.
   - It reads the picture that the director has decoded anyway; do not decode
     another. One thread, no spinning, no queue, no allocation for each picture.
-  - Never log a result or a score.
+  - Never log a result or a score, and keep them out of spans.
+  - Each picture adds exactly 1 to `snoopy.camera.activity.classifications`, in
+    shares if it has two activities (`Result.Second`; two at most, and only from
+    the remote model).
+  - The remote model's descriptions (`remote/prompt.go`) are not the local
+    one's `Prompts`, so they can change without the next point. Keep the table in
+    `docs/camera.md` in line with them, and the prompt short: each picture pays
+    for it.
   - Changing `Prompts` or `Activities` makes every administrator run
     `fetch-model` or `import-model` again: `LoadModel` refuses a directory made
-    with others (`PromptsSHA256`). Mention it in the release. Choose prompts and
+    with others (`PromptsSHA256`, pinned by `TestInstalledModelsStayValid`). Mention it in the release. Choose prompts and
     limits with one set of pictures and judge them with another.
 - **System tests** (`systemtest/`) live in their own module, so that the
   client library stays out of `server/go.mod`. They talk to the camera with

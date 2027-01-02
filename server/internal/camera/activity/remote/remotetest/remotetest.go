@@ -92,8 +92,11 @@ func Message(text, stopReason string) http.HandlerFunc {
 	}
 }
 
-// Activity answers with the name of an activity.
-func Activity(name string) http.HandlerFunc { return Message(`{"activity":"`+name+`"}`, "end_turn") }
+// Activity answers with the names of activities.
+func Activity(names ...string) http.HandlerFunc {
+	b, _ := json.Marshal(map[string][]string{"activities": names})
+	return Message(string(b), "end_turn")
+}
 
 // Status answers with an error.
 func Status(code int, text string) http.HandlerFunc {

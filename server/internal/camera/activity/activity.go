@@ -60,8 +60,11 @@ type Frame struct {
 // Result is the outcome of one classification.
 type Result struct {
 	Activity Activity
-	Score    float64 // probability of the best match, also if it was rejected
-	Margin   float64 // how far that is above the second best
+	// Second is the other activity if two share the screen, and then neither
+	// is Unknown; otherwise it is empty. Only the remote model finds two.
+	Second Activity
+	Score  float64 // probability of the best match, also if it was rejected
+	Margin float64 // how far that is above the second best
 	// Scores are the probabilities of Activities, in their order.
 	Scores [len(Activities)]float64
 
@@ -78,6 +81,14 @@ type Result struct {
 	// Inference is how long the model ran, or 0 if it did not have to
 	// because the screen looks as it did the last time.
 	Inference time.Duration
+}
+
+// Names returns the activity, or both, for a person to read.
+func (r Result) Names() string {
+	if r.Second == "" {
+		return string(r.Activity)
+	}
+	return string(r.Activity) + " + " + string(r.Second)
 }
 
 // Source is where a model runs.

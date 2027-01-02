@@ -41,7 +41,7 @@ const (
 )
 
 const (
-	maxTokens   = 256 // the answer needs about 20
+	maxTokens   = 256 // the answer needs about 20, or 30 with two activities
 	jpegQuality = 85
 )
 
@@ -185,7 +185,7 @@ func (c *Classifier) params(picture []byte) anthropic.MessageNewParams {
 	return anthropic.MessageNewParams{
 		Model:     c.cfg.Model,
 		MaxTokens: maxTokens,
-		// Without cache_control: this is about 300 tokens, Claude Haiku 5.5
+		// Without cache_control: this is about 400 tokens, Claude Haiku 5.5
 		// caches 512 or more, and every picture is new.
 		System: []anthropic.TextBlockParam{{Text: systemPrompt}},
 		Messages: []anthropic.MessageParam{anthropic.NewUserMessage(
@@ -249,13 +249,14 @@ func (c *Classifier) ask(ctx context.Context, picture []byte) (activity.Result, 
 	}
 	r, ok := parse(m, c.cfg.Confidence)
 	if !ok {
-		return fail(Invalid, m.RawJSON(), "the answer is not one of the activities")
+		return fail(Invalid, m.RawJSON(), "the answer is not one or two of the activities")
 	}
 	x.Outcome = OK
 	return r, x, nil
 }
 
-// parse reads the answer from the last text in m.
+// parse reads the answer from the last text in m. With a floor, the model's
+// confidence is in the whole answer: below it, both activities are dropped.
 func parse(m *anthropic.Message, floor *float64) (activity.Result, bool) {
 	var text string
 	for _, b := range m.Content {
@@ -264,13 +265,16 @@ func parse(m *anthropic.Message, floor *float64) (activity.Result, bool) {
 		}
 	}
 	var a struct {
-		Activity   activity.Activity `json:"activity"`
-		Confidence *float64          `json:"confidence"`
+		Activities []activity.Activity `json:"activities"`
+		Confidence *float64            `json:"confidence"`
 	}
-	if json.Unmarshal([]byte(text), &a) != nil || a.Activity != activity.Unknown && !slices.Contains(activity.Activities[:], a.Activity) {
+	if json.Unmarshal([]byte(text), &a) != nil {
 		return activity.Result{}, false
 	}
-	r := activity.Result{Activity: a.Activity}
+	r, ok := result(a.Activities)
+	if !ok {
+		return activity.Result{}, false
+	}
 	if floor == nil {
 		return r, true
 	}
@@ -278,9 +282,32 @@ func parse(m *anthropic.Message, floor *float64) (activity.Result, bool) {
 		return activity.Result{}, false
 	}
 	if r.Score = *a.Confidence; r.Score < *floor {
-		r.Activity = activity.Unknown
+		r.Activity, r.Second = activity.Unknown, ""
 	}
 	return r, true
+}
+
+// result checks the activities that the model named. Unknown next to another
+// one adds nothing, so that only the other one counts.
+func result(names []activity.Activity) (activity.Result, bool) {
+	if len(names) == 0 || len(names) > maxAnswers {
+		return activity.Result{}, false
+	}
+	for i, a := range names {
+		if a != activity.Unknown && !slices.Contains(activity.Activities[:], a) || slices.Contains(names[:i], a) {
+			return activity.Result{}, false
+		}
+	}
+	if len(names) == 1 {
+		return activity.Result{Activity: names[0]}, true
+	}
+	switch activity.Unknown {
+	case names[0]:
+		return activity.Result{Activity: names[1]}, true
+	case names[1]:
+		return activity.Result{Activity: names[0]}, true
+	}
+	return activity.Result{Activity: names[0], Second: names[1]}, true
 }
 
 func status(code int) string {

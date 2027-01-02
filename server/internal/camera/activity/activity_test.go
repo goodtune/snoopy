@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"hash/crc32"
 	"image"
 	"image/color"
@@ -449,8 +450,9 @@ func (c fakeClassifier) Classify(_ context.Context, f Frame) (Result, error) { r
 func (fakeClassifier) Close() error                                          { return nil }
 
 type recorded struct {
-	mu   sync.Mutex
-	seen map[string]int
+	mu    sync.Mutex
+	seen  map[string]int
+	total float64 // of the shares
 }
 
 func (m *recorded) add(s string) {
@@ -461,7 +463,16 @@ func (m *recorded) add(s string) {
 	}
 	m.seen[s]++
 }
-func (m *recorded) Classified(a Activity, _ Source)    { m.add(string(a)) }
+func (m *recorded) Classified(a Activity, s Source, share float64) {
+	if share == 1 {
+		m.add(string(a))
+	} else {
+		m.add(fmt.Sprintf("%v %s %s", share, s, a))
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.total += share
+}
 func (m *recorded) Inferred(_ Source, d time.Duration) { m.add("inferred " + d.String()) }
 func (m *recorded) Skipped(s Skip)                     { m.add("skipped " + string(s)) }
 func (m *recorded) expect(t *testing.T, when string, want map[string]int) {

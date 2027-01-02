@@ -180,6 +180,8 @@ func TestRemoteActivityTest(t *testing.T) {
 	}
 	a.expect(test(0, picture), "claude-haiku-5-5 at 127.0.0.1:", "a.png: gaming (", "sent as 360x360, 1500 input and 12 output tokens")
 	a.expect(test(1, filepath.Join(dir, "none.png"), picture), "no such file", "a.png: gaming")
+	s.Set(remotetest.Activity("software_development", "gaming"))
+	a.expect(test(0, picture), "a.png: software_development + gaming (")
 	s.Set(remotetest.Status(400, "no thinking here"))
 	a.expect(test(1, picture), "HTTP status 400", "no thinking here")
 	// The environment comes first.

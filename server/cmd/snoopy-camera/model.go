@@ -411,7 +411,7 @@ func (c *modelCommands) testRemote(config string, pictures []string) int {
 		if cfg.Confidence != nil {
 			sure = fmt.Sprintf("confidence %.2f, ", r.Score)
 		}
-		c.say("%s: %s (%s%v, sent as %dx%d, %d input and %d output tokens)", p, r.Activity, sure,
+		c.say("%s: %s (%s%v, sent as %dx%d, %d input and %d output tokens)", p, r.Names(), sure,
 			r.Inference.Round(time.Millisecond), x.Picture.X, x.Picture.Y, x.InputTokens, x.OutputTokens)
 	}
 	return rc

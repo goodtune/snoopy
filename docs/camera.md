@@ -97,9 +97,9 @@ and `yes` mean `local`, and `0`, `false` and `no` mean `off`, as in version 0.7.
 | Activity | The screen shows |
 | --- | --- |
 | `gaming` | A game |
-| `terminal` | A terminal |
+| `terminal` | A terminal. For the remote model, only if it is used for anything but code: shell commands, logs, system tools |
 | `web_browsing` | A web browser |
-| `software_development` | A code editor or IDE |
+| `software_development` | A code editor or IDE. For the remote model, writing, changing or reviewing code in any application, including a terminal editor or a coding assistant in a terminal |
 | `office_productivity` | A document, spreadsheet, presentation, calendar or e-mail |
 | `video_playback` | A film or video |
 | `messaging` | A chat |
@@ -114,6 +114,19 @@ the screen is locked or there is no picture, nothing is classified. If the
 screen has not changed (apart from something as small as the clock), the last
 answer is counted again without asking a model, so the counter's share of an
 activity is its share of the time.
+
+Every picture counts as 1. The local model always gives one answer. The remote
+one can name two activities if two windows split the screen, side by side or one
+above the other, in roughly equal parts: then each counts as 0.5, and so do the
+samples that repeat the answer. A window in front of others, a small overlay, a
+sidebar, a notification or picture-in-picture does not make two: the activity of
+the window in front counts as 1. Two windows with the same activity are one
+activity.
+
+The two models do not draw the line between `terminal` and
+`software_development` in the same place. The local one compares the look of the
+screen with fixed descriptions, and still tends to call coding in a terminal
+`terminal`. If it stands in for the remote model, its answers count that way.
 
 Expect mistakes. Nobody trained the local model on screens: it knows what its authors
 found on the web. It sees only the middle of a wide screen, reduced to 224
@@ -187,7 +200,8 @@ claude-haiku-5-5 at api.anthropic.com, pictures of at most 1280x720
 screenshot.png: web_browsing (2.1s, sent as 1280x720, 1869 input and 12 output tokens)
 ```
 
-(The figures are an example.) It uses the settings in `/etc/snoopy/camera.conf`
+(The figures are an example.) Two activities look like
+`software_development + gaming`, the more prominent one first. It uses the settings in `/etc/snoopy/camera.conf`
 (`--config` names another file); those in the environment take precedence. If
 something is wrong, it shows what the server said, which the service's log does
 not. While the camera runs, its log names the host that gets the pictures:
@@ -201,7 +215,7 @@ not. While the camera runs, its log names the host that gets the pictures:
 | `SNOOPY_CAMERA_ACTIVITY_REMOTE_MODEL` | The model. It has to accept pictures, structured outputs, effort `low` and thinking turned off: Claude Haiku 5.5 does, larger current models do not |
 | `SNOOPY_CAMERA_ACTIVITY_REMOTE_SIZE` | The whole screen is scaled down to fit into this, and never up |
 | `SNOOPY_CAMERA_ACTIVITY_REMOTE_TIMEOUT` | How long to wait. Samples that are due meanwhile are skipped |
-| `SNOOPY_CAMERA_ACTIVITY_REMOTE_CONFIDENCE` | If set, the model has to say how confident it is, and below this (0-1) the screen counts as `unknown`. Otherwise its own `unknown` is trusted |
+| `SNOOPY_CAMERA_ACTIVITY_REMOTE_CONFIDENCE` | If set, the model has to say how confident it is, and below this (0-1) the screen counts as `unknown`. It is one number for the whole answer, so two activities are both kept or both dropped. Otherwise its own `unknown` is trusted |
 
 #### With your own gateway
 
@@ -245,7 +259,7 @@ failed, the picture is [sent again](#when-it-fails).
 #### When it fails
 
 There is one attempt for each sample. If there is no answer in time, or an
-error, a refusal or anything but one of the activities, the local model answers
+error, a refusal or anything but one or two different activities, the local model answers
 instead. That is only for now: if the screen then stays the same, the remote
 model is asked again at a later sample, at least about 15 seconds after the last
 request, until it has answered once. An `unknown` from the remote model is an
@@ -268,7 +282,10 @@ a million output tokens
 2026). These are list prices: a gateway or another provider may charge something
 else. In a first trial, a request with a picture of 1280x720 was 1869 input and
 12 output tokens. 1196 of them are the picture, which counts as one token for each
-28 by 28 pixels, rounded up; the other 673 are the text.
+28 by 28 pixels, rounded up; the other 673 are the text. That was version 0.8.0. The
+text has become about 300 characters longer since, which should be some 70 to 80
+tokens, and an answer with two activities is a few tokens longer; neither has
+been measured yet.
 
 > cost per hour = requests per hour × (input tokens × 0.10 + output tokens × 0.50) / 1,000,000
 

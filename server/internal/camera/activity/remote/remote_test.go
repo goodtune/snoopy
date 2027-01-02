@@ -102,9 +102,9 @@ func TestRequest(t *testing.T) {
 		"model": "claude-haiku-5-5", "max_tokens": 256,
 		"thinking": {"type": "disabled"},
 		"output_config": {"effort": "low", "format": {"type": "json_schema", "schema": {
-			"type": "object", "additionalProperties": false, "required": ["activity"],
-			"properties": {"activity": {"type": "string", "enum": ["gaming", "terminal", "web_browsing", "software_development",
-				"office_productivity", "video_playback", "messaging", "desktop", "unknown"]}}}}},
+			"type": "object", "additionalProperties": false, "required": ["activities"],
+			"properties": {"activities": {"type": "array", "minItems": 1, "items": {"type": "string", "enum": ["gaming", "terminal",
+				"web_browsing", "software_development", "office_productivity", "video_playback", "messaging", "desktop", "unknown"]}}}}}},
 		"messages": [{"role": "user", "content": [
 			{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "..."}},
 			{"type": "text", "text": "What is this screen being used for?"}]}]
@@ -132,7 +132,7 @@ func TestAnswers(t *testing.T) {
 	for _, a := range append(activity.Activities[:], activity.Unknown) {
 		s.Set(remotetest.Activity(string(a)))
 		r, x, err := ask(t, config(s.URL))
-		if err != nil || r.Activity != a {
+		if err != nil || r.Activity != a || r.Second != "" {
 			t.Errorf("%s: %+v, %v", a, r, err)
 		}
 		if want := (Exchange{OK, 200, 1500, 12, image.Pt(640, 360)}); x != want {
@@ -147,24 +147,55 @@ func TestAnswers(t *testing.T) {
 	}
 }
 
+// Two activities count only if they are two, and known.
+func TestTwoActivities(t *testing.T) {
+	s := remotetest.New(t, nil)
+	for _, c := range []struct {
+		answer []string
+		want   string // "" if the answer is of no use
+	}{
+		{[]string{"software_development", "gaming"}, "software_development + gaming"},
+		{[]string{"gaming", "software_development"}, "gaming + software_development"},
+		{[]string{"gaming", "unknown"}, "gaming"},
+		{[]string{"unknown", "gaming"}, "gaming"},
+		{[]string{"gaming", "gaming"}, ""},
+		{[]string{"unknown", "unknown"}, ""},
+		{[]string{"gaming", "terminal", "messaging"}, ""},
+		{[]string{"gaming", "terminal", "unknown"}, ""},
+		{[]string{"gaming", "sleeping"}, ""},
+		{[]string{"unknown", "sleeping"}, ""},
+		{[]string{}, ""},
+		{nil, ""},
+	} {
+		s.Set(remotetest.Activity(c.answer...))
+		r, x, err := ask(t, config(s.URL))
+		if r.Names() != c.want || (err != nil) != (c.want == "") || (x.Outcome == Invalid) != (c.want == "") {
+			t.Errorf("%q: %q, %v, %s; want %q", c.answer, r.Names(), err, x.Outcome, c.want)
+		}
+	}
+}
+
 func TestConfidence(t *testing.T) {
 	s := remotetest.New(t, nil)
 	c, floor := config(s.URL), 0.6
 	c.Confidence = &floor
-	for answer, want := range map[string]activity.Activity{
-		`{"activity":"gaming","confidence":0.6}`:  activity.Gaming,
-		`{"activity":"gaming","confidence":0.59}`: activity.Unknown,
-		`{"activity":"gaming","confidence":1.5}`:  "",
-		`{"activity":"gaming"}`:                   "",
+	for answer, want := range map[string]string{
+		`{"activities":["gaming"],"confidence":0.6}`:  "gaming",
+		`{"activities":["gaming"],"confidence":0.59}`: "unknown",
+		`{"activities":["gaming"],"confidence":1.5}`:  "",
+		`{"activities":["gaming"]}`:                   "",
+		// One confidence, for the whole answer.
+		`{"activities":["gaming","terminal"],"confidence":0.6}`:  "gaming + terminal",
+		`{"activities":["gaming","terminal"],"confidence":0.59}`: "unknown",
 	} {
 		s.Set(remotetest.Message(answer, "end_turn"))
 		r, _, err := ask(t, c)
-		if r.Activity != want || (err != nil) != (want == "") {
+		if r.Names() != want || (err != nil) != (want == "") {
 			t.Errorf("%s: %+v, %v", answer, r, err)
 		}
 	}
 	body, _ := json.Marshal(s.Requests()[0].Body)
-	if !strings.Contains(string(body), `"required":["activity","confidence"]`) || !strings.Contains(string(body), "from 0 to 1") {
+	if !strings.Contains(string(body), `"required":["activities","confidence"]`) || !strings.Contains(string(body), "from 0 to 1") {
 		t.Errorf("the confidence is not asked for: %s", body)
 	}
 }
@@ -172,7 +203,7 @@ func TestConfidence(t *testing.T) {
 func TestFailures(t *testing.T) {
 	elsewhere := remotetest.New(t, remotetest.Activity("gaming"))
 	s := remotetest.New(t, nil)
-	good := `{"activity":"gaming"}`
+	good := `{"activities":["gaming"]}`
 	for name, c := range map[string]struct {
 		reply  http.HandlerFunc
 		want   Outcome
@@ -185,9 +216,11 @@ func TestFailures(t *testing.T) {
 		"schema":           {remotetest.Message(good, "schema_enforcement_failed"), Invalid, 200, 1500, "did not finish"},
 		"another stop":     {remotetest.Message(good, "something_new"), Invalid, 200, 1500, "did not finish"},
 		"no stop":          {remotetest.Message(good, ""), Invalid, 200, 1500, "did not finish"},
-		"another activity": {remotetest.Activity("sleeping"), Invalid, 200, 1500, "not one of"},
-		"not JSON":         {remotetest.Message("gaming", "end_turn"), Invalid, 200, 1500, "not one of"},
-		"empty":            {remotetest.Message("", "end_turn"), Invalid, 200, 1500, "not one of"},
+		"another activity": {remotetest.Activity("sleeping"), Invalid, 200, 1500, "not one or two of"},
+		"one name":         {remotetest.Message(`{"activities":"gaming"}`, "end_turn"), Invalid, 200, 1500, "not one or two of"},
+		"the old shape":    {remotetest.Message(`{"activity":"gaming"}`, "end_turn"), Invalid, 200, 1500, "not one or two of"},
+		"not JSON":         {remotetest.Message("gaming", "end_turn"), Invalid, 200, 1500, "not one or two of"},
+		"empty":            {remotetest.Message("", "end_turn"), Invalid, 200, 1500, "not one or two of"},
 		"malformed": {func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"content": [`))
