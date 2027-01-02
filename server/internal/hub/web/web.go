@@ -25,6 +25,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 
+	"snoopy/internal/archive"
 	"snoopy/internal/hub/registry"
 	"snoopy/internal/hub/upstream"
 	"snoopy/internal/telemetry"
@@ -47,6 +48,9 @@ type Options struct {
 	Heartbeat time.Duration
 	// WriteTimeout bounds every non-streaming response (default 60s).
 	WriteTimeout time.Duration
+	// Archives, if set, answers at archive.MCPPath and archive.DownloadPath, and
+	// checks who is asking by itself: User and Password do not open it.
+	Archives http.Handler
 	// Telemetry records the requests; nil means nobody asks.
 	Telemetry *telemetry.Telemetry
 	// Viewers counts the open event streams; may be nil.
@@ -104,6 +108,16 @@ func New(o Options) http.Handler {
 	var next http.Handler = http.HandlerFunc(h.serve)
 	if o.User != "" && o.Password != "" {
 		next = basicAuth(o.User, o.Password, next)
+	}
+	if o.Archives != nil {
+		pages := next
+		next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == archive.MCPPath || r.URL.Path == archive.DownloadPath {
+				o.Archives.ServeHTTP(w, r)
+				return
+			}
+			pages.ServeHTTP(w, r)
+		})
 	}
 	return o.Telemetry.Handler(securityHeaders(o.HSTS, next), coverage)
 }

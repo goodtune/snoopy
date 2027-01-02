@@ -27,6 +27,8 @@ import (
 
 // Options are the inputs of Run besides the configuration.
 type Options struct {
+	// Version is the program's, for clients of its MCP server.
+	Version string
 	// Telemetry is required; telemetry.Nop only logs.
 	Telemetry *telemetry.Telemetry
 	// Browser discovers services; nil means Avahi on the system bus.
@@ -104,9 +106,14 @@ func Run(ctx context.Context, c Config, o Options) error {
 	goRun(func() { discovery.Supervise(ctx, browser, reg.Apply, log, time.Second, time.Minute) })
 
 	// Web listeners.
+	var archives http.Handler
+	if c.MCPToken != "" {
+		archives = newArchives(c, o.Version, reg, tel, in)
+		log.Info("The archives of the cameras are served as an MCP server at /mcp to whoever has its token")
+	}
 	appHandler := web.New(web.Options{
 		Registry: reg, Frames: frames, User: c.User, Password: c.Password,
-		Telemetry: tel, Viewers: &viewers,
+		Telemetry: tel, Viewers: &viewers, Archives: archives,
 		HSTS: !c.PlainHTTP && (c.TLSCert != "" || c.ACMEDirectory != ""),
 	})
 	var appSrv, redirSrv *http.Server

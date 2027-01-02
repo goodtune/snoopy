@@ -236,7 +236,9 @@ only for that one video. Whoever gets to see the address in that time can watch 
 It is void when the camera restarts.
 
 The server takes only `Authorization: Bearer TOKEN`, and the camera has no TLS. So
-do not send it across a network: connect through SSH.
+do not send it across a network: connect through SSH, or use
+[snoopy-hub](hub.md#the-past-of-all-screens-mcp), which has TLS and asks all your
+cameras. Through SSH:
 
 ```bash
 ssh -N -L 8000:127.0.0.1:8000 desk.example &

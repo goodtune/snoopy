@@ -82,7 +82,7 @@ func TestBadQuestions(t *testing.T) {
 		"/archive/segments?from=0001-01-01T00:00:00Z&to=2027-03-05T17:00:00Z":       "RFC 3339",
 		"/archive/segments?from=2027-03-05T17:00:00Z&to=2027-03-05T17:00:00Z":       "before",
 		"/archive/segments?from=2027-01-01T00:00:00Z&to=2027-03-05T17:00:00Z":       "at most 31 days",
-		"/archive/video?from=2027-03-05T16:00:00Z&to=2027-03-05T17:00:01Z":          "at most 1h",
+		"/archive/video?from=2027-03-05T16:00:00Z&to=2027-03-05T17:00:11Z":          "at most 1h",
 		"/archive/video?usr=alex&" + span:                                           "unknown parameter",
 		"/archive/video?user=alex&user=sam&" + span:                                 "more than once",
 		"/archive/video?user=" + strings.Repeat("x", 300) + "&" + span:              "too long",

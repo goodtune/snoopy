@@ -48,7 +48,7 @@ duplicate README content here.
 | `server/internal/camera/activity` | Activity classification: `Sampler`, preprocessing, the decision, `Prompts`, `model.json` (all without cgo), and `open_onnx.go` (build tag `onnx`, cgo) with its stub `open_stub.go`; `Fallback` (remote, then local, with a circuit breaker). Wired up in `camera/classify.go` |
 | `server/internal/camera/activity/remote` | The remote classifier: one Anthropic Messages request for each picture, through the official Go SDK (pure Go); its prompt; `remotetest`, a fake server for tests |
 | `server/internal/camera/activity/modeldir` | Makes a model directory: `Import` (from files), `Fetch` (downloads the pinned files of `TinyCLIP`, then the same), `Check`; with `onnxfile` (reads ONNX files and cuts an encoder out), `bpe` (CLIP's tokenizer) and `activitytest` (small models for tests). Commands in `cmd/snoopy-camera/model.go` |
-| `server/internal/archive` | What was saved, by time: the `Archive` interface, its HTTP API (`Handler`), its MCP server (`MCP`, with the official Go SDK), signed addresses for a video (`Links`), limits and the parsing of times; `archivetest` for tests. `camera/archive.go` is the camera's |
+| `server/internal/archive` | What was saved, by time: the `Archive` interface, its HTTP API (`Handler`), its MCP server (`MCP`, with the official Go SDK), signed addresses for a video (`Links`), the client for a camera (`Client`) and the MCP server for several (`MCP.Cameras`, for the hub), limits and the parsing of times; `archivetest` for tests. `camera/archive.go` is the camera's |
 | `server/internal/camera/clip` | The saved video's format and time: `Init` and `Reference` put the time of day into new files, `Library` lists what the files cover and cuts a span out of them on keyframes, without decoding |
 | `server/internal/camera/stills` | The pictures that were classified: `Keeper` saves them (one goroutine, a short queue) and deletes old ones, `Library` finds them by time; `camera/pictures.go` wires it up |
 | `server/internal/camera/exif` | A small writer of EXIF data |
@@ -281,6 +281,9 @@ CI mirrors these commands; keep them passing locally before pushing.
   MCP tools are read-only, stateless, and go through the same `Archive` as HTTP, so
   that limits and the log hold for both. `/mcp` takes only a bearer token: HTTP
   Digest would not protect the question in the body.
+  The hub (`internal/hub/archives.go`) keeps nothing and has one token for clients
+  and one for each camera, which clients never see; what a camera answers is checked
+  like anything from the network. A camera that is off is `offline`, not an error.
 - **Activity classification** (`internal/camera/activity`): optional, and
   nothing else may depend on it or suffer from it.
   - cgo only in files with the `onnx` build tag, and only the released

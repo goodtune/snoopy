@@ -1,8 +1,12 @@
 package archive
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"errors"
+	"net/http"
 	"regexp"
+	"strings"
 )
 
 // User is the user name for signing in to a camera's archive with HTTP Digest.
@@ -21,4 +25,12 @@ func CheckToken(s string) error {
 		return errors.New("must have at least 24 letters, digits or -._~+/ (make one with: openssl rand -hex 32)")
 	}
 	return nil
+}
+
+// Bearer reports whether r has "Authorization: Bearer" with secret, which is not
+// empty. Both are hashed, so that not even the length shows in the time it takes.
+func Bearer(r *http.Request, secret string) bool {
+	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	got, want := sha256.Sum256([]byte(strings.TrimSpace(token))), sha256.Sum256([]byte(secret))
+	return subtle.ConstantTimeCompare(got[:], want[:]) == 1 && strings.EqualFold(scheme, "Bearer") && secret != ""
 }

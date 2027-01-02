@@ -238,6 +238,7 @@ model cost in the last day, in US dollars at the prices of Claude Haiku 5.5:
 | `snoopy.hub.viewers` | gauge, `{stream}` | | Event streams that browsers have open (one per open page) |
 | `snoopy.hub.upstream.reconnects` | counter, `{attempt}` | | Times a desktop's stream was requested again |
 | `snoopy.hub.probe.failures` | counter, `{probe}` | | Health checks that failed |
+| `snoopy.hub.archive.requests` | counter, `{request}` | `operation` and `result` as in `snoopy.camera.archive.requests`, and the result `offline`; `via`: `mcp`, `link` | Questions to the desktops' [archives](hub.md#the-past-of-all-screens-mcp), one for each desktop that is asked |
 | `http.server.request.duration` | histogram, s | as above | Requests from browsers, without event streams and `/healthz` |
 | `http.client.request.duration` | histogram, s | `http.request.method`, `http.response.status_code`, `error.type`, ... | Requests to desktops |
 

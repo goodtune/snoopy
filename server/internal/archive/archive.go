@@ -117,6 +117,7 @@ type Error struct {
 	Status     int // of HTTP
 	Text       string
 	RetryAfter time.Duration
+	Offline    bool // the camera does not answer
 }
 
 func (e *Error) Error() string { return e.Text }
@@ -140,6 +141,8 @@ func Result(err error) string {
 		return "ok"
 	case !ok:
 		return "error"
+	case e.Offline:
+		return "offline"
 	case e.Status == http.StatusNotFound:
 		return "not_found"
 	case e.Status == http.StatusBadRequest:
@@ -192,9 +195,13 @@ func NewQuery(from, to, user string, longest time.Duration) (Query, error) {
 	case !q.From.Before(q.To):
 		return q, Errorf(http.StatusBadRequest, "from must be before to")
 	case q.To.Sub(q.From) > longest:
-		return q, Errorf(http.StatusBadRequest, "from and to must be at most %s apart", Duration(longest))
+		return q, tooLong(longest)
 	}
 	return q, checkUser(user)
+}
+
+func tooLong(longest time.Duration) error {
+	return Errorf(http.StatusBadRequest, "from and to must be at most %s apart", Duration(longest))
 }
 
 // NewAt checks a question for one frame. within may be empty.

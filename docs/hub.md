@@ -111,6 +111,8 @@ unset; invalid values exit with status 2.
 | `-password` | `SNOOPY_HUB_PASSWORD` | | HTTP Basic password; never logged or shown by `-help` (prefer the variable: command lines are visible to local users) |
 | `-static` | `SNOOPY_HUB_STATIC` | | Desktops to list without mDNS: `name=host[:port][;rtsp=PORT],...` (port 8000 by default; IPv6 in brackets) |
 | `-camera-logins` | `SNOOPY_HUB_CAMERA_LOGINS` | | Sign-ins for the desktops, from their `camera.conf`: `name=user:password,...` by name or host name, `*` for all others; never logged or shown by `-help` |
+| (none) | `SNOOPY_HUB_MCP_TOKEN` | | Turns on [the MCP server](#the-past-of-all-screens-mcp) for what the desktops have saved, and opens it; at least 24 characters, never logged. Needs the next one |
+| (none) | `SNOOPY_HUB_CAMERA_ARCHIVE_TOKENS` | | The desktops' archive tokens, from their `camera.conf`: `name=token,...`, with names as in `-camera-logins`; never logged |
 | `-probe-interval` | `SNOOPY_HUB_PROBE_INTERVAL` | `15s` | Health-check interval per desktop (minimum `1s`) |
 | `-state-dir` | `SNOOPY_HUB_STATE_DIR` | `/var/lib/snoopy-hub` | Where the self-signed certificate, and the ACME account and certificate (`acme/`), are kept |
 | `-version` | | | Print version information and exit |
@@ -202,6 +204,65 @@ the hub also sends `X-Accel-Buffering: no`) and allow long-lived responses
 Ids are derived from the instance name and host, so bookmarks keep working
 while the desktop keeps its name.
 
+### The past of all screens: MCP
+
+The hub can also answer questions about what the desktops have *saved*: video and
+frames, by date and time, from each snoopy-camera's
+[archive](camera.md#the-archive). It does so as one
+[Model Context Protocol](https://modelcontextprotocol.io/) server, at `/mcp`, for AI
+assistants and other MCP clients. The pictures stay on the desktops; the hub asks for
+them when somebody asks the hub, and keeps nothing.
+
+> [!WARNING]
+> Whoever has the hub's token can look back at **30 days of every one of these
+> screens**. Tell the people who use the computers, and only list the desktops that
+> this is for.
+
+It is off until both of these are in `/etc/snoopy/hub.conf`:
+
+```sh
+# For clients of the hub: openssl rand -hex 32
+SNOOPY_HUB_MCP_TOKEN=...
+# SNOOPY_CAMERA_ARCHIVE_TOKEN from each desktop's camera.conf
+SNOOPY_HUB_CAMERA_ARCHIVE_TOKENS=desk=...,laptop=...
+```
+
+The desktops need their usual sign-in in `SNOOPY_HUB_CAMERA_LOGINS` too: without it the
+hub takes them to be offline. Then, for example:
+
+```bash
+claude mcp add --transport http screens https://hub.example.net/mcp --header "Authorization: Bearer $TOKEN"
+```
+
+An MCP client must trust the hub's certificate, which most do not if it is
+[self-signed](#tls).
+
+| Tool | Arguments | Answer |
+| --- | --- | --- |
+| `list_cameras` | | The desktops: `status` is `ok`, `offline`, or `no_token` if the hub has none for it |
+| `list_segments` | `from`, `to`, `camera?`, `user?` | Saved video, for each desktop: when it was in use, and by whom |
+| `list_frames` | `from`, `to`, `camera?`, `user?`, `limit?` | Saved frames, for each desktop |
+| `get_frame` | `at`, `camera`, `user?`, `within?` | A frame, as a picture |
+| `classify_frame` | `at`, `camera`, `user?`, `within?` | What that desktop's own model makes of it |
+| `get_video` | `from`, `to`, `camera`, `user?`, `embed?` | An address to download the video from, for ten minutes |
+
+`camera` is an id or a name from `list_cameras`. The lists ask all desktops if it is
+left out; the others need it unless there is only one. Times, limits and what a video
+covers are [as on the camera](camera.md#ask-for-it).
+
+**A desktop that is switched off** cannot be asked. The lists then say `offline` for it
+and have the others; the other tools say so. Nothing is lost: ask again when it is on.
+
+**Video is downloaded through the hub**, from `/archive/download`, and not from the
+desktop: the client needs to reach only the hub, over HTTPS, and never learns a
+desktop's token or address. Whoever gets to see the address can watch that one
+video until it expires, or the hub restarts. Behind a reverse proxy
+(`SNOOPY_HUB_PLAIN_HTTP`), it must pass on `Host` and set `X-Forwarded-Proto:
+https` for the address to be right, and pass on the header `Authorization`.
+
+Both the hub and the desktop log each question: for which time and, in the
+[local log](telemetry.md#where-the-logs-are), from which address.
+
 ### HTTP API
 
 | Endpoint | Description |
@@ -212,16 +273,18 @@ while the desktop keeps its name.
 | `GET /s/<id>/images/<file>.jpg` | A frame (the newest from memory, older ones fetched from the desktop) |
 | `GET /s/<id>/latest.jpg` | The newest frame the hub has seen (or the desktop's current picture) |
 | `GET /healthz` | `ok` |
+| `POST /mcp` | [MCP](#the-past-of-all-screens-mcp), with its own token; only if that is set |
+| `GET /archive/download` | A video, with the address that `get_video` gave out |
 
-Every endpoint, including `/healthz`, requires the Basic credentials when
-they are set. This API may change before 1.0.
+Every endpoint but the last two, including `/healthz`, requires the Basic
+credentials when they are set. This API may change before 1.0.
 
 ## Firewall
 
 | From | To | Port | Why |
 | --- | --- | --- | --- |
 | Viewers | Hub | 443/tcp (and 80/tcp for the redirect) | The web app |
-| Hub | Desktops | 8000/tcp | Frames, health checks |
+| Hub | Desktops | 8000/tcp | Frames, health checks, archives |
 | Hub, desktops | Multicast 224.0.0.251 / ff02::fb | 5353/udp | mDNS |
 | Viewers | Desktops | 8555/tcp | RTSP links (only if used) |
 
@@ -249,11 +312,17 @@ address=<hub-ip>/32 port port=8000 protocol=tcp accept'` (then
 - Pages send a strict Content-Security-Policy (only the hub's own scripts,
   styles and images; no framing), `X-Content-Type-Options: nosniff` and
   `Referrer-Policy: no-referrer`, and load nothing from other sites.
+- The MCP server has a token of its own, which opens nothing else, and the web
+  app's user name and password do not open it: who may watch the screens now
+  cannot look back. It only reads. The hub signs in to the desktops' archives with
+  HTTP Digest, so that their tokens do not cross the network; the pictures do, unencrypted.
 - snoopy-camera serves its pictures only after a Digest sign-in: the password
   does not cross the network, the pictures do, unencrypted. With a `*` sign-in
   any device that advertises itself as a desktop can ask the hub to sign in
   and try to guess the password from the answer, so use long random
-  passwords, or name the desktops.
+  passwords, or name the desktops. The same goes for a `*` archive token, which
+  cannot be guessed if it is random. But such a device, or one that takes a
+  desktop's name, can show an assistant any pictures it likes.
 
 ## Troubleshooting
 

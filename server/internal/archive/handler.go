@@ -22,6 +22,7 @@ const (
 	HeaderNext  = "X-Snoopy-Next"
 	HeaderTime  = "X-Snoopy-Time"
 	HeaderUser  = "X-Snoopy-User"
+	HeaderID    = "X-Snoopy-Id"
 )
 
 const (
@@ -30,6 +31,10 @@ const (
 	writeEvery   = 30 * time.Second
 	downloadTime = 30 * time.Minute
 	pieceSize    = 256 << 10
+	// lead is what a clip may be longer than what was asked for, because of
+	// keyframes: whoever asks for a clip with the times of its description
+	// must get it.
+	lead = 10 * time.Second
 )
 
 // Handler serves an Archive over HTTP, read-only. Whoever mounts it checks
@@ -181,6 +186,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request) error {
 		w.Header().Set("Content-Type", "image/jpeg")
 		w.Header().Set("Content-Length", strconv.Itoa(len(b)))
 		w.Header().Set(HeaderTime, FormatTime(f.Time))
+		w.Header().Set(HeaderID, f.ID)
 		w.Header().Set(HeaderUser, f.User)
 		_, _ = w.Write(b)
 	case Prefix + "classification":
@@ -197,9 +203,12 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request) error {
 		}
 		writeJSON(w, http.StatusOK, c)
 	case Prefix + "video":
-		q, _, err := span(h.MaxClip)
+		q, _, err := span(MaxList)
 		if err != nil {
 			return err
+		}
+		if q.To.Sub(q.From) > h.MaxClip+lead {
+			return tooLong(h.MaxClip)
 		}
 		return h.ServeVideo(w, r, q)
 	default:
